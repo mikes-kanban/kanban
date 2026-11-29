@@ -6,10 +6,11 @@ Read this whole file before writing code. Build one milestone at a time and stop
 
 ## Architecture
 
-Two GitHub repos, both owned by `miketocoding`.
+Two GitHub repos.
 
-1. **`kanban`** (public, this repo). The app code. Served by GitHub Pages at `https://miketocoding.github.io/kanban/`. Contains no personal data, no tokens, no secrets.
-2. **`kanban-data`** (private). Holds one file, `board.enc.json`, containing only ciphertext. Never cloned or edited by hand. The app reads and writes it through the GitHub REST API.
+1. **`kanban`** (public, this repo), owned by the GitHub organization `mikes-kanban`. The app code. Served by GitHub Pages at `https://mikes-kanban.github.io/kanban/`. Contains no personal data, no tokens, no secrets.
+   - **The `mikes-kanban` organization holds only this repo.** Browsers treat everything under one `*.github.io` address as one website (shared storage and window access), so any other Pages site there could read or tamper with this app. Never add another Pages site, or a `mikes-kanban.github.io` repo, to it.
+2. **`kanban-data`** (private), owned by the personal account `miketocoding`. Holds one file, `board.enc.json`, containing only ciphertext. Never cloned or edited by hand. The app reads and writes it through the GitHub REST API.
 
 There is no backend. Everything runs in the browser.
 
