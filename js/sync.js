@@ -33,6 +33,12 @@ function fileUrl(config) {
   return `${repoUrl(config)}/contents/${FILE_PATH}`;
 }
 
+// A request that gets no answer in this time counts as offline. Without a limit, a request
+// started while the phone is switching networks can hang for minutes and block syncing.
+const REQUEST_TIMEOUT_MS = 20_000;
+
+// Sends one request and reads the whole reply, all within the time limit.
+// Returns { ok, status, headers, text }.
 async function call(method, url, token, body) {
   const headers = {
     Authorization: `Bearer ${token}`,
@@ -41,16 +47,20 @@ async function call(method, url, token, body) {
   };
   if (body) headers['Content-Type'] = 'application/json';
   try {
-    return await fetch(url, {
+    const response = await fetch(url, {
       method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
       cache: 'no-store', // always ask GitHub, never the browser cache
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
+    const text = await response.text();
+    return { ok: response.ok, status: response.status, headers: response.headers, text };
   } catch {
-    // fetch only throws when the request couldn't be made at all (offline, DNS, etc.).
+    // No reply at all, or none in time (offline, DNS, a stalled connection).
+    // If a timed-out save did reach GitHub, the next save gets a conflict and merges: nothing is lost.
     throw new SyncError('network', 'Offline, will sync');
   }
 }
@@ -89,7 +99,7 @@ function parseContent(base64) {
 async function loadBlob(config, token, sha) {
   const response = await call('GET', `${repoUrl(config)}/git/blobs/${encodeURIComponent(sha)}`, token);
   if (!response.ok) throw errorFor(response);
-  const data = await response.json();
+  const data = JSON.parse(response.text);
   return data.content;
 }
 
@@ -102,7 +112,7 @@ export async function loadRemote(config, token) {
   }
   if (!response.ok) throw errorFor(response);
 
-  const data = await response.json();
+  const data = JSON.parse(response.text);
   let content = data.content;
   if (!content && data.size > 0) content = await loadBlob(config, token, data.sha);
   return { file: parseContent(content), sha: data.sha };
@@ -119,13 +129,12 @@ export async function saveRemote(config, token, file, sha) {
 
   const response = await call('PUT', fileUrl(config), token, body);
   if (response.ok) {
-    const data = await response.json();
+    const data = JSON.parse(response.text);
     return data.content.sha;
   }
   if (response.status === 409) throw new SyncError('conflict', 'The board changed on another device.');
   if (response.status === 422) {
-    const text = await response.text();
-    if (/sha/i.test(text)) throw new SyncError('conflict', 'The board changed on another device.');
+    if (/sha/i.test(response.text)) throw new SyncError('conflict', 'The board changed on another device.');
     throw new SyncError('server', 'GitHub rejected the save (422).');
   }
   throw errorFor(response);

@@ -89,7 +89,8 @@ CLAUDE.md           the full project brief and spec
 - Saves are debounced to 1.5 seconds after the last edit, and also happen when the app is hidden.
 - Every request carries the three required GitHub headers. The commit message is always exactly `update`.
 - Unlock shows the cached board instantly, then checks GitHub in the background. Changes from other devices appear when you return to the app.
-- Sync status: **Saved / Saving… / Offline / Error**, with an explanatory banner.
+- Sync status: **Saved / Saving… / Offline / Error**, with an explanatory banner. **Tap the status to sync right away.**
+- Requests give up after 20 seconds (a stalled connection counts as offline). Offline retries come after 5, 10, 20 and 30 seconds, then once a minute.
 - **Offline:** changes are kept on the device and uploaded when the connection returns. Unsynced changes survive a lock or a closed tab.
 - **Rejected token:** shows "Token rejected or expired. Update it in settings." with a shortcut to settings.
 

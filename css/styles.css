@@ -230,6 +230,10 @@ select {
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
+  border: 0;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer; /* tap to sync now */
 }
 
 .sync-status::before {

@@ -104,10 +104,11 @@ const STATUS_TEXT = { saved: 'Saved', saving: 'Saving…', offline: 'Offline', e
 
 // state: 'saved' | 'saving' | 'offline' | 'error'. `message` explains offline/error.
 function setStatus(state, message = '', action = null) {
+  if (state === 'saved') offlineRetries = 0; // synced again: the next outage starts with fast retries
   const pill = $('sync-status');
   pill.dataset.state = state;
   pill.textContent = STATUS_TEXT[state];
-  pill.title = message || STATUS_TEXT[state];
+  pill.title = `${message || STATUS_TEXT[state]} Tap to sync now.`;
 
   const showBanner = state === 'error' || state === 'offline';
   $('sync-banner').hidden = !showBanner;
@@ -493,7 +494,7 @@ function handleSyncError(s, err) {
 
   if (kind === 'network') {
     setStatus('offline', 'Offline, will sync when you\'re back online. Your changes are saved on this device.');
-    scheduleRetry();
+    scheduleRetry({ offline: true });
   } else if (kind === 'auth') {
     setStatus('error', Sync.AUTH_MESSAGE, 'settings');
   } else if (kind === 'repo') {
@@ -511,13 +512,34 @@ function handleSyncError(s, err) {
   }
 }
 
-function scheduleRetry() {
+// Offline: retry quickly at first (phones report "online" a moment before the connection
+// really works), then back off to once a minute. Other errors retry once a minute.
+const OFFLINE_RETRY_DELAYS_MS = [5_000, 10_000, 20_000, 30_000];
+let offlineRetries = 0;
+
+function scheduleRetry({ offline = false } = {}) {
   clearTimeout(retryTimer);
-  retryTimer = setTimeout(() => pullRemote(), RETRY_DELAY_MS);
+  const delay = offline
+    ? OFFLINE_RETRY_DELAYS_MS[offlineRetries++] ?? RETRY_DELAY_MS
+    : RETRY_DELAY_MS;
+  retryTimer = setTimeout(() => pullRemote(), delay);
+}
+
+// Tapping the status pill syncs right away instead of waiting for the next retry.
+function syncNow() {
+  if (!session || session.pushing || session.pulling) return; // a sync is already running
+  clearTimeout(retryTimer);
+  offlineRetries = 0;
+  if (!session.blocked) setStatus('saving');
+  pullRemote(); // pushes first if this device has unsynced changes
 }
 
 function wireConnectivity() {
-  window.addEventListener('online', () => pullRemote());
+  window.addEventListener('online', () => {
+    offlineRetries = 0;
+    pullRemote();
+  });
+  $('sync-status').addEventListener('click', syncNow);
 }
 
 // ---- Lock ----
