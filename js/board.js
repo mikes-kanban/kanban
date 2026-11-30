@@ -380,3 +380,56 @@ export function purgeTombstones(board, nowMs = Date.now()) {
   board.cards = board.cards.filter((c) => !expired(c));
   return board;
 }
+
+// ---- Restore from backup ----
+
+// Checks that a decrypted backup looks like a board. Returns it normalized, or null.
+export function validBackupBoard(value) {
+  if (!value || typeof value !== 'object') return null;
+  if (!Array.isArray(value.columns) || !Array.isArray(value.cards)) return null;
+  const hasIds = (list) => list.every((item) => item && typeof item.id === 'string');
+  if (!hasIds(value.columns) || !hasIds(value.cards)) return null;
+  return normalizeBoard(structuredClone(value));
+}
+
+// Short description of a backup for the confirmation step.
+export function backupSummary(board) {
+  const live = board.cards.filter((c) => !c.deleted);
+  const times = [...board.columns, ...board.cards].map((item) => item.updatedAt).filter(Boolean).sort();
+  return {
+    columns: board.columns.filter((c) => !c.deleted).length,
+    cards: live.filter((c) => !c.archived).length,
+    archived: live.filter((c) => c.archived).length,
+    lastChanged: times.at(-1) || '',
+  };
+}
+
+// Builds the board that replaces `current` with `backup`, in a way that sticks on every
+// device. Devices merge instead of overwriting (newer updatedAt wins), so:
+// - every item in the backup gets a fresh updatedAt, so it beats other devices' copies;
+// - every item missing from the backup becomes a fresh tombstone, so no device merges it back;
+// - comments missing from the backup are marked deleted, for the same reason.
+// Pure: returns a new board, never modifies its inputs.
+export function restoreFromBackup(current, backup, nowIso = now()) {
+  const restored = structuredClone(backup);
+  const currentCards = new Map(current.cards.map((c) => [c.id, c]));
+  const backupColumnIds = new Set(restored.columns.map((c) => c.id));
+  const backupCardIds = new Set(restored.cards.map((c) => c.id));
+  const tombstone = (item) => ({ ...structuredClone(item), deleted: true, updatedAt: nowIso });
+
+  const columns = [
+    ...restored.columns.map((c) => ({ ...c, updatedAt: nowIso })),
+    ...current.columns.filter((c) => !backupColumnIds.has(c.id)).map(tombstone),
+  ];
+  const cards = [
+    ...restored.cards.map((card) => {
+      const kept = new Set(card.comments.map((c) => c.id));
+      const dropped = (currentCards.get(card.id)?.comments || [])
+        .filter((c) => !kept.has(c.id))
+        .map((c) => ({ ...structuredClone(c), deleted: true }));
+      return { ...card, comments: [...card.comments, ...dropped], updatedAt: nowIso };
+    }),
+    ...current.cards.filter((c) => !backupCardIds.has(c.id)).map(tombstone),
+  ];
+  return { schema: Math.max(current.schema || 1, restored.schema || 1), columns, cards };
+}

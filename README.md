@@ -108,9 +108,11 @@ CLAUDE.md           the full project brief and spec
 - Versioned cache (`kanban-shell-v1`): a new version downloads a complete fresh set of files and deletes the old cache, so old and new files are never mixed.
 - Can be added to the phone's home screen and opens full screen like an app.
 
-### ⬜ 7. Backup (next)
-- Export the encrypted board file as a download.
-- Import a backup file, with confirmation before overwriting.
+### ✅ 7. Backup
+- **Settings → Download backup** saves the board as an encrypted file (`kanban-backup-YYYY-MM-DD.json`), in the same `{ version, salt, iv, ct }` format as GitHub, with a fresh IV. It is safe to store anywhere. The plaintext board is never written to disk.
+- **Settings → Restore from backup…** opens a backup with the passphrase that was in use when it was made. It shows what's inside (columns, cards, last change) and asks for confirmation before replacing the board on this device and on GitHub.
+- A restore sticks on every device: restored items get a fresh "last updated" time, and anything not in the backup becomes a deletion. Without this, other devices would merge newer cards back in. As a side effect, restored cards show the restore time as "Updated".
+- Tested with a simulated second device holding the pre-restore board.
 
 ## Open items and notes
 

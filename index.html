@@ -312,6 +312,41 @@
         </form>
 
         <div class="field settings-section">
+          <span class="field-label">Backup</span>
+          <p class="small muted settings-text">Download your board as an encrypted file. Restoring it needs the passphrase that was in use when it was made.</p>
+          <div class="button-row">
+            <button type="button" id="backup-download" class="btn">Download backup</button>
+            <button type="button" id="backup-choose" class="btn">Restore from backup…</button>
+            <input id="backup-file" type="file" accept=".json,application/json" class="visually-hidden" tabindex="-1" aria-hidden="true">
+          </div>
+          <p id="backup-message" class="small settings-text" role="status"></p>
+
+          <!-- Restore step 1: passphrase for the chosen backup file. -->
+          <form id="restore-unlock" class="restore-panel" novalidate hidden>
+            <p class="small settings-text">Restore <strong id="restore-filename"></strong></p>
+            <label class="field">
+              <span class="field-label">Passphrase for this backup</span>
+              <input id="restore-passphrase" type="password" autocomplete="current-password">
+            </label>
+            <p id="restore-error" class="field-error small" role="alert" hidden></p>
+            <div class="button-row">
+              <button type="submit" id="restore-open" class="btn btn-primary">Open backup</button>
+              <button type="button" class="btn restore-cancel">Cancel</button>
+            </div>
+          </form>
+
+          <!-- Restore step 2: confirm before overwriting. -->
+          <div id="restore-confirm" class="restore-panel" hidden>
+            <p id="restore-summary" class="small settings-text"></p>
+            <p class="small settings-text restore-warning">This replaces your board on this device and on GitHub. Anything added or changed since this backup will be lost.</p>
+            <div class="button-row">
+              <button type="button" id="restore-apply" class="btn btn-danger">Replace my board</button>
+              <button type="button" class="btn restore-cancel">Cancel</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field settings-section">
           <span class="field-label">Reset this device</span>
           <p class="small muted settings-text">Removes this device's repo settings, encrypted token, and encrypted board cache. Your GitHub data is not touched.</p>
           <div class="button-row">

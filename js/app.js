@@ -649,6 +649,136 @@ function wireSettings() {
   });
 
   $('settings-reset').addEventListener('click', resetDevice);
+  wireBackup();
+}
+
+// ---- Backup (export / restore) ----
+//
+// A backup is the same encrypted format as the GitHub file: { version, salt, iv, ct }.
+// The plaintext board is never written to disk. Restoring needs the passphrase that was
+// in use when the backup was made.
+
+const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
+
+function wireBackup() {
+  $('backup-download').addEventListener('click', downloadBackup);
+  $('backup-choose').addEventListener('click', () => $('backup-file').click());
+  $('backup-file').addEventListener('change', chooseBackupFile);
+  $('restore-unlock').addEventListener('submit', openBackup);
+  $('restore-apply').addEventListener('click', applyRestore);
+  document.querySelectorAll('.restore-cancel').forEach((button) => {
+    button.addEventListener('click', () => resetRestore());
+  });
+  // Closing settings (or locking) abandons a half-finished restore.
+  $('settings-dialog').addEventListener('close', () => resetRestore({ clearMessage: true }));
+}
+
+function backupMessage(text, isError = false) {
+  $('backup-message').textContent = text;
+  $('backup-message').classList.toggle('field-error', isError);
+}
+
+// Hides the restore steps and forgets the chosen file and any decrypted backup.
+function resetRestore({ clearMessage = false } = {}) {
+  if (session) delete session.pendingRestore;
+  $('restore-unlock').hidden = true;
+  $('restore-confirm').hidden = true;
+  $('restore-passphrase').value = '';
+  $('restore-error').hidden = true;
+  $('restore-filename').textContent = '';
+  $('restore-summary').textContent = '';
+  $('backup-file').value = '';
+  if (clearMessage) backupMessage('');
+}
+
+// Encrypts the current board (fresh IV) and hands it to the browser as a download.
+async function downloadBackup() {
+  const s = session;
+  if (!s) return;
+  const file = await C.encryptJSON(s.key, s.salt, s.board);
+  const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `kanban-backup-${Board.todayString()}.json`; // no board content in the name
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  backupMessage('Backup downloaded (encrypted).');
+}
+
+// Step 1: a file was chosen. Check its format, then ask for its passphrase.
+async function chooseBackupFile() {
+  const s = session;
+  const chosen = $('backup-file').files[0];
+  resetRestore({ clearMessage: true });
+  if (!s || !chosen) return;
+
+  let file;
+  try {
+    if (chosen.size > MAX_BACKUP_BYTES) throw new Error('too large');
+    file = C.parseEncryptedFile(JSON.parse(await chosen.text()));
+  } catch {
+    backupMessage('That isn\'t a Kanban backup file.', true);
+    return;
+  }
+  s.pendingRestore = { file };
+  $('restore-filename').textContent = chosen.name;
+  $('restore-unlock').hidden = false;
+  $('restore-passphrase').focus();
+}
+
+// Step 2: decrypt with the passphrase, then show what's inside and ask to confirm.
+async function openBackup(e) {
+  e.preventDefault();
+  const s = session;
+  const pending = s?.pendingRestore;
+  if (!pending) return;
+  const passphrase = $('restore-passphrase').value;
+  $('restore-passphrase').value = '';
+  $('restore-error').hidden = true;
+  $('restore-open').disabled = true;
+
+  try {
+    const key = await C.deriveKey(passphrase, C.saltFromFile(pending.file));
+    const board = Board.validBackupBoard(await C.decryptJSON(key, pending.file));
+    if (s !== session || s.pendingRestore !== pending) return; // locked or cancelled meanwhile
+    if (!board) {
+      resetRestore();
+      backupMessage('That backup doesn\'t contain a valid board.', true);
+      return;
+    }
+    pending.board = board;
+    const info = Board.backupSummary(board);
+    const archived = info.archived ? `, ${info.archived} archived` : '';
+    const when = info.lastChanged ? ` Last changed ${Board.formatDateTime(info.lastChanged)}.` : '';
+    $('restore-summary').textContent =
+      `This backup has ${info.columns} columns and ${info.cards} cards${archived}.${when}`;
+    $('restore-unlock').hidden = true;
+    $('restore-confirm').hidden = false;
+  } catch (err) {
+    if (s !== session) return;
+    $('restore-error').textContent = err instanceof C.WrongPassphraseError
+      ? 'Wrong passphrase'
+      : 'That backup couldn\'t be opened.';
+    $('restore-error').hidden = false;
+    $('restore-passphrase').focus();
+  } finally {
+    $('restore-open').disabled = false;
+  }
+}
+
+// Step 3: confirmed. Replace the board everywhere; the normal save flow pushes it to GitHub.
+function applyRestore() {
+  const s = session;
+  const backup = s?.pendingRestore?.board;
+  if (!backup) return;
+  s.board = Board.restoreFromBackup(s.board, backup);
+  resetRestore();
+  replaceBoard(s.board);
+  onBoardChange(); // marks unsynced, saves to this device, then to GitHub
+  backupMessage('Board restored from backup. Syncing to GitHub…');
 }
 
 // ---- Reset device ----
