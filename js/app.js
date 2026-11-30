@@ -29,7 +29,9 @@ const TOKEN_PATTERN = /^(github_pat_|ghp_)[A-Za-z0-9_]+$/;
 //   dirty,                      true = changes not yet saved to GitHub
 //   changeCount,                bumps on every edit (detects edits made during a save)
 //   pushing, pushAgain, pulling,
-//   blocked,                    'auth' | 'repo' | 'invalid' | null: stop auto-sync until fixed
+//   blocked,                    'auth' | 'repo' | 'invalid' | 'rekey' | null: stop auto-sync until fixed
+//                               ('rekey' = the passphrase was changed on another device)
+//   rekeying,                   true while this device is changing the passphrase
 //   pastShas,                   versions we've already moved past (ignore stale GitHub reads)
 // }
 let session = null;
@@ -114,7 +116,11 @@ function setStatus(state, message = '', action = null) {
   $('sync-banner').hidden = !showBanner;
   $('sync-banner').dataset.state = state;
   $('sync-banner-text').textContent = showBanner ? message : '';
-  $('sync-banner-action').hidden = action !== 'settings';
+  // action: 'settings' | 'rekey' | null (a button in the banner that helps fix the problem)
+  const button = $('sync-banner-action');
+  button.hidden = !action;
+  button.dataset.action = action || '';
+  button.textContent = action === 'rekey' ? 'Enter new passphrase' : 'Open settings';
 }
 
 // ---- Setup screen ----
@@ -302,7 +308,17 @@ async function openSession(passphrase) {
     };
   }
   const { key, salt } = await keyFor(remote.file);
-  const board = Board.normalizeBoard(await C.decryptJSON(key, remote.file));
+  let board;
+  try {
+    board = Board.normalizeBoard(await C.decryptJSON(key, remote.file));
+  } catch (err) {
+    // The token opened, so the passphrase is the one this device knows, but GitHub's board
+    // was re-encrypted with a new one elsewhere. Nothing is on this device to keep.
+    if (err instanceof C.WrongPassphraseError && remote.file.salt !== tokenRecord.salt) {
+      throw new Sync.SyncError('rekey', 'The passphrase was changed on another device. Reset this device and set it up again with the new passphrase.');
+    }
+    throw err;
+  }
   return { session: newSession({ key, salt, token, config, board, sha: remote.sha }), fromCache: false };
 }
 
@@ -347,7 +363,7 @@ function writeCache(s) {
 // `s` defaults to the current session; lock() passes the old session to finish a save.
 function pushRemote(s = session) {
   clearTimeout(remoteTimer);
-  if (!s || !s.dirty || s.blocked) return activePush;
+  if (!s || !s.dirty || s.blocked || s.rekeying) return activePush;
   if (s.pushing) {
     s.pushAgain = true; // another edit arrived mid-save; save again afterwards
     return activePush;
@@ -408,7 +424,8 @@ function moveToSha(s, sha) {
 // Decrypt a file fetched from GitHub with this session's key.
 async function decryptRemote(s, remote) {
   if (remote.file.salt !== C.bytesToBase64(s.salt)) {
-    throw new Sync.SyncError('invalid', 'The board on GitHub was set up with a different passphrase. Reset this device and set it up again.');
+    // A new salt means the board was re-encrypted with a new passphrase on another device.
+    throw new Sync.SyncError('rekey', 'The passphrase was changed on another device. Enter the new one to keep syncing.');
   }
   try {
     return Board.normalizeBoard(await C.decryptJSON(s.key, remote.file));
@@ -447,7 +464,7 @@ async function mergeRemoteInto(s) {
 // Fetch GitHub's copy and merge in changes from other devices.
 async function pullRemote() {
   const s = session;
-  if (!s || s.pulling || s.pushing || s.blocked) return;
+  if (!s || s.pulling || s.pushing || s.blocked || s.rekeying) return;
   if (s.dirty) {
     pushRemote(s); // our changes go first; a conflict there triggers the merge
     return;
@@ -489,7 +506,7 @@ async function pullRemote() {
 
 function handleSyncError(s, err) {
   const kind = err instanceof Sync.SyncError ? err.kind : 'server';
-  if (['auth', 'repo', 'invalid'].includes(kind)) s.blocked = kind;
+  if (['auth', 'repo', 'invalid', 'rekey'].includes(kind)) s.blocked = kind;
   if (s !== session) return;
 
   if (kind === 'network') {
@@ -501,6 +518,9 @@ function handleSyncError(s, err) {
     setStatus('error', `${err.message} Check it in settings.`, 'settings');
   } else if (kind === 'invalid') {
     setStatus('error', err.message);
+  } else if (kind === 'rekey') {
+    setStatus('error', err.message, 'rekey');
+    openRekeyDialog();
   } else {
     if (!(err instanceof Sync.SyncError)) {
       // An unexpected bug, not a GitHub/network problem. Log its type and message for
@@ -527,7 +547,8 @@ function scheduleRetry({ offline = false } = {}) {
 
 // Tapping the status pill syncs right away instead of waiting for the next retry.
 function syncNow() {
-  if (!session || session.pushing || session.pulling) return; // a sync is already running
+  if (!session || session.pushing || session.pulling || session.rekeying) return; // a sync is already running
+  if (session.blocked === 'rekey') return openRekeyDialog();
   clearTimeout(retryTimer);
   offlineRetries = 0;
   if (!session.blocked) setStatus('saving');
@@ -601,7 +622,10 @@ function wireAutoLock() {
 function wireBoardChrome() {
   $('lock-button').addEventListener('click', lock);
   $('open-settings').addEventListener('click', openSettings);
-  $('sync-banner-action').addEventListener('click', openSettings);
+  $('sync-banner-action').addEventListener('click', (e) => {
+    if (e.currentTarget.dataset.action === 'rekey') openRekeyDialog();
+    else openSettings();
+  });
 }
 
 // ---- Settings ----
@@ -613,6 +637,8 @@ function openSettings() {
   $('settings-token').value = '';
   $('token-message').textContent = '';
   $('token-message').classList.remove('field-error');
+  $('passphrase-username').value = `${owner}/${repo}`;
+  passphraseMessage('');
   $('settings-dialog').showModal();
 }
 
@@ -649,7 +675,198 @@ function wireSettings() {
   });
 
   $('settings-reset').addEventListener('click', resetDevice);
+  wirePassphrase();
   wireBackup();
+}
+
+// ---- Change passphrase ----
+//
+// The key comes from passphrase + salt, so a new passphrase means a new key. We also use a
+// brand-new salt: the board then has no link to the old key at all.
+// Order matters, so a failure halfway never leaves you locked out:
+//   1. check the current passphrase (by decrypting the stored token with it);
+//   2. fetch GitHub's latest board and merge it in, so other devices' edits are kept;
+//   3. encrypt the board with the new key and save it to GitHub (on a conflict: merge, retry);
+//   4. only then switch this device over: the token and the local cache, under the new key.
+// If step 3 fails, nothing has changed anywhere. Other devices notice the new salt on their
+// next sync and ask for the new passphrase (see the rekey dialog below).
+
+function passphraseMessage(text, isError = false) {
+  $('passphrase-message').textContent = text;
+  $('passphrase-message').classList.toggle('field-error', isError);
+}
+
+function wirePassphrase() {
+  $('passphrase-form').addEventListener('submit', changePassphrase);
+  $('settings-dialog').addEventListener('close', () => {
+    for (const id of ['passphrase-current', 'passphrase-new', 'passphrase-confirm']) $(id).value = '';
+  });
+  wireRekey();
+}
+
+async function changePassphrase(e) {
+  e.preventDefault();
+  const s = session;
+  if (!s || s.rekeying) return;
+  const current = $('passphrase-current').value;
+  const next = $('passphrase-new').value;
+  const confirm = $('passphrase-confirm').value;
+
+  if (!current) return passphraseMessage('Enter your current passphrase.', true);
+  if (next.length < MIN_PASSPHRASE_LENGTH) {
+    return passphraseMessage(`New passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters.`, true);
+  }
+  if (next !== confirm) return passphraseMessage('New passphrases don\'t match.', true);
+  if (next === current) return passphraseMessage('The new passphrase is the same as the current one.', true);
+  if (s.blocked) return passphraseMessage('Fix the sync problem shown on the board first.', true);
+
+  // Don't leave passphrases in the page.
+  for (const id of ['passphrase-current', 'passphrase-new', 'passphrase-confirm']) $(id).value = '';
+  const button = $('passphrase-submit');
+  setBusy(button, true, 'Changing…', 'Change passphrase');
+  passphraseMessage('');
+
+  try {
+    // 1. The current passphrase must open this device's token.
+    const tokenRecord = Storage.loadEncryptedToken();
+    await C.decryptString(await C.deriveKey(current, C.base64ToBytes(tokenRecord.salt)), tokenRecord);
+
+    s.rekeying = true; // pause normal syncing
+    await activePush;   // let a save that's already running finish first
+
+    const salt = C.newSalt();
+    const key = await C.deriveKey(next, salt);
+    const encryptedToken = await C.encryptString(key, s.token); // own random IV
+
+    for (let attempt = 0; ; attempt++) {
+      // 2. Start from GitHub's latest version.
+      const remote = await Sync.loadRemote(s.config, s.token);
+      if (!remote) s.sha = null;
+      else if (remote.sha !== s.sha && !s.pastShas.has(remote.sha)) {
+        adoptMerged(s, await decryptRemote(s, remote), remote.sha);
+      }
+
+      // 3. Save the board under the new key.
+      const startCount = s.changeCount;
+      Board.purgeTombstones(s.board);
+      const file = await C.encryptJSON(key, salt, s.board);
+      let newSha;
+      try {
+        newSha = await Sync.saveRemote(s.config, s.token, file, s.sha);
+      } catch (err) {
+        const isConflict = err instanceof Sync.SyncError && err.kind === 'conflict';
+        if (isConflict && attempt < MAX_CONFLICT_RETRIES) {
+          await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
+
+      // 4. GitHub has the new version: switch this device over.
+      s.key = key;
+      s.salt = salt;
+      moveToSha(s, newSha);
+      if (s.changeCount === startCount) s.dirty = false;
+      Storage.saveEncryptedToken({ salt: C.bytesToBase64(salt), ...encryptedToken });
+      await writeCache(s);
+      break;
+    }
+    if (s === session) {
+      passphraseMessage('Passphrase changed. On other devices, unlock with the old passphrase once; they\'ll then ask for the new one.');
+      if (!s.dirty) setStatus('saved');
+    }
+  } catch (err) {
+    if (s === session) passphraseMessage(changePassphraseError(err), true);
+  } finally {
+    s.rekeying = false;
+    setBusy(button, false, 'Changing…', 'Change passphrase');
+    if (s.dirty) pushRemote(s); // edits made meanwhile
+  }
+}
+
+function changePassphraseError(err) {
+  const unchanged = ' Your passphrase was not changed.';
+  if (err instanceof C.WrongPassphraseError) return 'Wrong passphrase';
+  if (err instanceof Sync.SyncError) {
+    if (err.kind === 'network') return `Can't reach GitHub.${unchanged} Try again when you're online.`;
+    if (err.kind === 'auth') return `${Sync.AUTH_MESSAGE}${unchanged}`;
+    if (err.kind === 'rekey') return 'The passphrase was already changed on another device. Close settings and enter the new one.';
+    if (err.kind === 'conflict') return `The board kept changing on another device.${unchanged} Try again.`;
+    return `${err.message}${unchanged}`;
+  }
+  return `Something went wrong.${unchanged}`;
+}
+
+// ---- Passphrase changed on another device ("rekey") ----
+//
+// GitHub's board now has a new salt, so this device's key can't open it. Ask for the new
+// passphrase, check it against GitHub's board, then switch this device to the new key.
+// This device's board stays in memory the whole time, so its unsynced edits are merged in.
+
+function openRekeyDialog() {
+  const dialog = $('rekey-dialog');
+  if (!session || dialog.open || document.querySelector('dialog[open]')) return;
+  const { owner, repo } = session.config;
+  $('rekey-username').value = `${owner}/${repo}`;
+  $('rekey-passphrase').value = '';
+  $('rekey-error').hidden = true;
+  dialog.showModal();
+  $('rekey-passphrase').focus();
+}
+
+function wireRekey() {
+  const dialog = $('rekey-dialog');
+  const close = () => dialog.close();
+  $('rekey-close').addEventListener('click', close);
+  $('rekey-cancel').addEventListener('click', close);
+  dialog.addEventListener('close', () => { $('rekey-passphrase').value = ''; });
+  $('rekey-form').addEventListener('submit', submitRekey);
+}
+
+async function submitRekey(e) {
+  e.preventDefault();
+  const s = session;
+  if (!s || s.blocked !== 'rekey') return $('rekey-dialog').close();
+  const passphrase = $('rekey-passphrase').value;
+  $('rekey-passphrase').value = '';
+  const showRekeyError = (message) => {
+    $('rekey-error').textContent = message;
+    $('rekey-error').hidden = false;
+    $('rekey-passphrase').focus();
+  };
+  if (!passphrase) return showRekeyError('Enter the new passphrase.');
+  $('rekey-error').hidden = true;
+  const button = $('rekey-submit');
+  setBusy(button, true, 'Checking…', 'Continue');
+
+  try {
+    const remote = await Sync.loadRemote(s.config, s.token);
+    if (!remote) throw new Sync.SyncError('server', 'The board file is missing on GitHub.');
+    const salt = C.saltFromFile(remote.file);
+    const key = await C.deriveKey(passphrase, salt);
+    const remoteBoard = Board.normalizeBoard(await C.decryptJSON(key, remote.file)); // throws if wrong
+    if (s !== session) return;
+
+    // Switch to the new key: token first, then merge and save the board under it.
+    const encryptedToken = await C.encryptString(key, s.token);
+    Storage.saveEncryptedToken({ salt: C.bytesToBase64(salt), ...encryptedToken });
+    s.key = key;
+    s.salt = salt;
+    s.blocked = null;
+    if (adoptMerged(s, remoteBoard, remote.sha)) s.dirty = true;
+    $('rekey-dialog').close();
+    await writeCache(s);
+    if (s.dirty) pushRemote(s);
+    else setStatus('saved');
+  } catch (err) {
+    if (s !== session) return;
+    if (err instanceof C.WrongPassphraseError) showRekeyError('Wrong passphrase');
+    else if (err instanceof Sync.SyncError && err.kind === 'network') showRekeyError('Can\'t reach GitHub. Try again when you\'re online.');
+    else if (err instanceof Sync.SyncError) showRekeyError(err.message);
+    else showRekeyError('That didn\'t work. Try again.');
+  } finally {
+    setBusy(button, false, 'Checking…', 'Continue');
+  }
 }
 
 // ---- Backup (export / restore) ----

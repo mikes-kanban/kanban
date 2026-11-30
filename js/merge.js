@@ -6,6 +6,8 @@
 //   so a delete only wins if it happened after the other side's edit).
 // - A card's comments are the exception: they're combined by id, so comments added on
 //   both devices all survive. A comment deleted on either side stays deleted.
+// - A card's tasks (checklist) are combined task by task: each task has its own
+//   updatedAt, so ticking a task on the phone and editing the card on the laptop both survive.
 // - Exact ties (same `updatedAt`, different content) are broken the same way on every
 //   device, so both sides always arrive at the identical result.
 // - A live card whose column was deleted on the other device is moved to the first
@@ -48,7 +50,24 @@ function pickNewer(a, b) {
 
 function mergeCard(a, b) {
   const winner = pickNewer(a, b);
-  return { ...winner, comments: mergeComments(a.comments, b.comments) };
+  const loser = winner === a ? b : a;
+  return {
+    ...winner,
+    checklist: mergeTasks(winner.checklist, loser.checklist),
+    comments: mergeComments(a.comments, b.comments),
+  };
+}
+
+// Same id on both sides: newer updatedAt wins (deletions included), like cards.
+// Order follows the newer card's list; tasks only the other side has go at the end,
+// in that side's order. (Tasks are only ever appended, so this keeps the order you see.)
+function mergeTasks(winnerList = [], loserList = []) {
+  const loserById = new Map(loserList.map((item) => [item.id, item]));
+  const winnerIds = new Set(winnerList.map((item) => item.id));
+  return [
+    ...winnerList.map((item) => (loserById.has(item.id) ? pickNewer(item, loserById.get(item.id)) : item)),
+    ...loserList.filter((item) => !winnerIds.has(item.id)),
+  ];
 }
 
 function mergeComments(listA = [], listB = []) {

@@ -266,6 +266,11 @@
           <span class="field-label">Name</span>
           <input id="column-name" type="text" required maxlength="100" autocomplete="off">
         </label>
+        <label class="field">
+          <span class="field-label">Card limit (optional)</span>
+          <input id="column-limit" type="number" inputmode="numeric" min="1" max="99" step="1" placeholder="No limit" autocomplete="off">
+          <span class="small muted">The card count turns amber when the column has more cards than this.</span>
+        </label>
         <div class="field">
           <span class="field-label">Position</span>
           <div class="button-row">
@@ -288,6 +293,30 @@
       </footer>
     </form>
   </dialog>
+  <!-- Shown when the passphrase was changed on another device. -->
+  <dialog id="rekey-dialog" class="dialog" aria-labelledby="rekey-title">
+    <form id="rekey-form" class="dialog-form" novalidate>
+      <header class="dialog-header">
+        <h2 id="rekey-title" class="dialog-title">New passphrase</h2>
+        <button type="button" id="rekey-close" class="icon-btn" aria-label="Close">×</button>
+      </header>
+      <div class="dialog-body">
+        <p class="small settings-text">The passphrase was changed on another device. Enter the new one to keep syncing. Changes made on this device are kept and merged in.</p>
+        <input id="rekey-username" type="text" autocomplete="username" class="visually-hidden" tabindex="-1" aria-hidden="true" readonly>
+        <label class="field">
+          <span class="field-label">New passphrase</span>
+          <input id="rekey-passphrase" type="password" autocomplete="current-password">
+        </label>
+        <p id="rekey-error" class="field-error small" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" id="rekey-cancel" class="btn">Not now</button>
+        <button type="submit" id="rekey-submit" class="btn btn-primary">Continue</button>
+      </footer>
+    </form>
+  </dialog>
+
   <dialog id="settings-dialog" class="dialog" aria-labelledby="settings-title">
     <div class="dialog-form">
       <header class="dialog-header">
@@ -308,6 +337,29 @@
           <p id="token-message" class="small" role="status"></p>
           <div class="button-row">
             <button type="submit" class="btn">Save new token</button>
+          </div>
+        </form>
+
+        <form id="passphrase-form" class="field settings-section" novalidate>
+          <span class="field-label">Change passphrase</span>
+          <p class="small muted settings-text">Re-encrypts the board on GitHub and the token on this device with a new key. Needs a connection. Your other devices will ask for the new passphrase the next time they sync. Old backups still need the old passphrase.</p>
+          <!-- Lets password managers know which entry to update. -->
+          <input id="passphrase-username" type="text" autocomplete="username" class="visually-hidden" tabindex="-1" aria-hidden="true" readonly>
+          <label class="field">
+            <span class="field-label">Current passphrase</span>
+            <input id="passphrase-current" type="password" autocomplete="current-password">
+          </label>
+          <label class="field">
+            <span class="field-label">New passphrase (at least 12 characters)</span>
+            <input id="passphrase-new" type="password" autocomplete="new-password">
+          </label>
+          <label class="field">
+            <span class="field-label">New passphrase again</span>
+            <input id="passphrase-confirm" type="password" autocomplete="new-password">
+          </label>
+          <p id="passphrase-message" class="small settings-text" role="status"></p>
+          <div class="button-row">
+            <button type="submit" id="passphrase-submit" class="btn">Change passphrase</button>
           </div>
         </form>
 

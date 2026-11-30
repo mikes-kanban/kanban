@@ -497,6 +497,17 @@ select {
   text-align: center;
 }
 
+/* Work-in-progress limit exceeded. */
+.column-count.over-limit {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  box-shadow: inset 0 0 0 1px #e2b203;
+}
+
+.column-over-limit {
+  box-shadow: inset 0 3px 0 #e2b203;
+}
+
 .card-list {
   flex: 1 1 auto;
   min-height: 8px;

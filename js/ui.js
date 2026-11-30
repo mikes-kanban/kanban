@@ -105,7 +105,7 @@ export function clearBoard() {
   root.replaceChildren();
 
   const fields = ['search', 'card-title', 'card-notes', 'card-project', 'card-start', 'card-due',
-    'checklist-new', 'comment-text', 'archive-search', 'column-name'];
+    'checklist-new', 'comment-text', 'archive-search', 'column-name', 'column-limit'];
   fields.forEach((id) => { $(id).value = ''; });
 
   const containers = ['checklist-items', 'view-tags', 'view-tasks', 'view-comments', 'view-details',
@@ -184,7 +184,7 @@ function cardSearchText(card) {
     card.title,
     card.notes,
     card.project,
-    ...card.checklist.map((i) => i.text),
+    ...Board.liveTasks(card).map((i) => i.text),
     ...Board.liveComments(card).map((c) => c.text),
   ].join('\n').toLowerCase();
 }
@@ -219,7 +219,7 @@ function matchesFilters(card, isDoneColumn) {
 const SORT_COMPARE = {
   due: (a, b) => (a.dueDate || '9999-99-99').localeCompare(b.dueDate || '9999-99-99'),
   priority: (a, b) => Board.priorityRank(b.priority) - Board.priorityRank(a.priority),
-  updated: (a, b) => b.updatedAt.localeCompare(a.updatedAt),
+  updated: (a, b) => Board.lastChanged(b).localeCompare(Board.lastChanged(a)),
   created: (a, b) => b.createdAt.localeCompare(a.createdAt),
   name: (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }),
 };
@@ -327,7 +327,17 @@ function renderColumn(column, columns, isLast) {
   const filtering = isFiltering();
   const manual = isManualOrder();
 
-  const countText = filtering ? `${shown.length}/${allCards.length}` : String(allCards.length);
+  // Work-in-progress limit: "4/3" turns amber when the column holds more cards than its limit.
+  const over = Board.overLimit(board, column);
+  let countText = String(allCards.length);
+  let countLabel = `${allCards.length} cards`;
+  if (filtering) {
+    countText = `${shown.length}/${allCards.length}`;
+    countLabel = `${shown.length} of ${allCards.length} cards shown`;
+  } else if (column.limit) {
+    countText = `${allCards.length}/${column.limit}`;
+    countLabel = `${allCards.length} cards, limit ${column.limit}${over ? ', over the limit' : ''}`;
+  }
   const header = el('header', { className: 'column-header' }, [
     el('h2', { className: 'column-title' }, [
       el('button', {
@@ -339,9 +349,9 @@ function renderColumn(column, columns, isLast) {
       }),
     ]),
     el('span', {
-      className: 'column-count',
+      className: `column-count${over ? ' over-limit' : ''}`,
       text: countText,
-      attrs: { 'aria-label': filtering ? `${shown.length} of ${allCards.length} cards shown` : `${allCards.length} cards` },
+      attrs: { 'aria-label': countLabel, title: countLabel },
     }),
   ]);
 
@@ -359,7 +369,7 @@ function renderColumn(column, columns, isLast) {
   });
 
   const section = el('section', {
-    className: 'column',
+    className: `column${over ? ' column-over-limit' : ''}`,
     dataset: { columnId: column.id },
     attrs: { 'aria-label': column.name },
   }, [header, list, addButton]);
@@ -372,7 +382,7 @@ function renderCard(card, index, count, columns, isDoneColumn, manual) {
   const meta = el('span', { className: 'card-meta' }, [
     priorityBadge(card.priority),
     dateBadge(card, isDoneColumn),
-    checklistBadge(card.checklist),
+    checklistBadge(Board.liveTasks(card)),
     commentBadge(card),
   ]);
 
@@ -749,16 +759,17 @@ function renderCardView() {
 }
 
 function renderViewTasks(card, readOnly) {
-  $('view-tasks-section').hidden = card.checklist.length === 0;
-  const done = card.checklist.filter((i) => i.done).length;
-  $('view-progress').max = card.checklist.length || 1;
+  const tasks = Board.liveTasks(card);
+  $('view-tasks-section').hidden = tasks.length === 0;
+  const done = tasks.filter((i) => i.done).length;
+  $('view-progress').max = tasks.length || 1;
   $('view-progress').value = done;
-  $('view-tasks-count').textContent = card.checklist.length ? `${done} of ${card.checklist.length} done` : '';
+  $('view-tasks-count').textContent = tasks.length ? `${done} of ${tasks.length} done` : '';
 
   // Remember focus so ticking a box doesn't lose your place after the re-render.
   const focusedId = document.activeElement?.dataset?.itemId;
 
-  $('view-tasks').replaceChildren(...card.checklist.map((item) => {
+  $('view-tasks').replaceChildren(...tasks.map((item) => {
     const checkbox = el('input', {
       type: 'checkbox',
       dataset: { itemId: item.id },
@@ -817,7 +828,7 @@ function renderViewDetails(card) {
     ['Due date', card.dueDate ? dueBadge(Board.formatDate(card.dueDate), dueState) : none()],
     ['Duration', duration && duration > 0 ? el('span', { text: `${duration} day${duration === 1 ? '' : 's'}` }) : none()],
     ['Created', el('span', { text: Board.formatDateTime(card.createdAt) })],
-    ['Updated', el('span', { text: Board.formatDateTime(card.updatedAt) })],
+    ['Updated', el('span', { text: Board.formatDateTime(Board.lastChanged(card)) })],
   ];
   if (card.archived) rows.push(['Archived', el('span', { text: Board.formatDateTime(card.archivedAt) })]);
 
@@ -857,7 +868,7 @@ function openCardDialog({ card = null, columnId = null }) {
   const isEdit = Boolean(card);
   cardDraft = {
     cardId: isEdit ? card.id : null,
-    checklist: isEdit ? card.checklist.map((item) => ({ ...item })) : [],
+    checklist: isEdit ? Board.liveTasks(card).map(({ id, text, done }) => ({ id, text, done })) : [],
   };
 
   $('card-dialog-title').textContent = isEdit ? 'Edit card' : 'Create card';
@@ -1065,6 +1076,7 @@ function wireColumnDialog() {
     e.preventDefault();
     if (!editingColumnId || !name.value.trim()) return;
     Board.renameColumn(board, editingColumnId, name.value);
+    Board.setColumnLimit(board, editingColumnId, $('column-limit').value);
     dialog.close();
     commit();
   });
@@ -1117,6 +1129,7 @@ function openColumnDialog(columnId) {
   if (!column) return;
   editingColumnId = columnId;
   $('column-name').value = column.name;
+  $('column-limit').value = column.limit ? String(column.limit) : '';
   updateColumnButtons();
   $('column-dialog').showModal();
 }

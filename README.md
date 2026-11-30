@@ -34,6 +34,14 @@ While testing local changes, keep DevTools open with **Network → Disable cache
 
 The service worker is **off on localhost** so edits show up on reload. Add `?sw=1` to the URL to test it locally.
 
+## Tests
+
+```
+node --test
+```
+
+Runs the unit tests in `tests/` with Node's built-in test runner (Node 20 or newer, no dependencies): the conflict merge, board changes, restore from backup, and encryption. They use fake data only. Run them after changing `merge.js`, `board.js` or `crypto.js`.
+
 ## Releasing an update
 
 Whenever any app file changes, bump `VERSION` in `sw.js` (for example `v1` → `v2`) in the same commit. Installed copies only download new files when `sw.js` changes. The new version runs from the next launch.
@@ -53,6 +61,7 @@ js/crypto.js        key derivation, encrypt / decrypt, base64 helpers
 js/storage.js       localStorage and IndexedDB wrappers
 js/sync.js          GitHub Contents API load / save
 js/merge.js         pure conflict-merge function
+tests/              unit tests (node --test)
 CLAUDE.md           the full project brief and spec
 ```
 
@@ -105,7 +114,7 @@ CLAUDE.md           the full project brief and spec
 ### ✅ 6. PWA
 - `manifest.webmanifest` with name, icons (192 and 512, also maskable), standalone display, and `start_url` / `scope` of `./`.
 - `sw.js` keeps the app's own files on the device, so the app opens offline and unlocks from the encrypted cache. It never intercepts or caches requests to `api.github.com`.
-- Versioned cache (`kanban-shell-v1`): a new version downloads a complete fresh set of files and deletes the old cache, so old and new files are never mixed.
+- Versioned cache (`kanban-shell-<VERSION>`): a new version downloads a complete fresh set of files and deletes the old cache, so old and new files are never mixed.
 - Can be added to the phone's home screen and opens full screen like an app.
 
 ### ✅ 7. Backup
@@ -114,11 +123,20 @@ CLAUDE.md           the full project brief and spec
 - A restore sticks on every device: restored items get a fresh "last updated" time, and anything not in the backup becomes a deletion. Without this, other devices would merge newer cards back in. As a side effect, restored cards show the restore time as "Updated".
 - Tested with a simulated second device holding the pre-restore board.
 
+## After the milestones
+
+### ✅ Improvements
+- **Default columns** on a new board are To Do, **In Progress**, Done. (An existing board keeps its names; rename a column by tapping its name.)
+- **Card limit:** tap a column's name to set an optional work-in-progress limit. The count shows "4/3" in amber when the column has more cards than the limit. It's a warning, never a block.
+- **Tasks merge one by one.** Each task has its own "last updated" time, and ticking a task no longer counts as editing the whole card. Ticking tasks on the phone while editing the same card on the laptop now keeps both. Deleted tasks stay deleted.
+- **Change passphrase** in Settings. It re-encrypts the board on GitHub (with a new salt) and the token on this device, in an order that never locks you out if it fails halfway. Other devices notice on their next sync and ask for the new passphrase, keeping any unsynced changes. On those devices, unlock with the old passphrase one last time. Old backups still need the old passphrase.
+- **Tests** live in `tests/` and run with `node --test`.
+
 ## Open items and notes
 
 - **Auto-lock is 4 hours** on every device (changed from the original 15 minutes). The Lock button locks immediately. The auto-lock mainly guards an unlocked device left unattended, so keep a screen lock on the laptop and phone.
 - **"Move to…" arrow sizes:** the phone's native picker draws ← and → at different sizes. Deferred.
-- **Merge granularity:** apart from comments, a card is merged as one unit. If the same card is changed on two devices, the later change wins for all its other fields, including task ticks.
+- **Merge granularity:** comments and tasks are merged one by one. The other card fields (name, description, dates and so on) are merged as one unit: if two devices edit them on the same card, the later edit wins. Adding or deleting a comment still counts as an edit to the card.
 - **iPhone Safari** deletes a website's stored data after 7 days without a visit. The board is safe on GitHub, but that device then needs setup again. Home-screen apps (Milestone 6) are exempt.
 - **GitHub token** expires Nov 26, 2027. Replace it in Settings on each device before then.
 - **Own web address:** browsers treat every GitHub Pages site under one `*.github.io` address as one website, with shared storage and access to each other's windows. The app therefore lives in its own GitHub organization, `mikes-kanban`, which holds nothing else. It moved there from `miketocoding.github.io/kanban/`, which it had shared with other sites. **Never add another Pages site to `mikes-kanban`.**

@@ -2,7 +2,7 @@
 // Mutations change the board in place and stamp `updatedAt` on every item they touch.
 // Deletes are tombstones (deleted: true) so a later merge can't resurrect them.
 
-const DEFAULT_COLUMNS = ['To Do', 'Doing', 'Done'];
+const DEFAULT_COLUMNS = ['To Do', 'In Progress', 'Done'];
 
 export const PRIORITIES = [
   { value: '', label: 'None' },
@@ -52,6 +52,9 @@ export function createBoard() {
 
 // Fill in any card fields missing from older data (e.g. a board saved before a field existed).
 export function normalizeBoard(board) {
+  board.columns.forEach((column) => {
+    column.limit = cleanLimit(column.limit);
+  });
   board.cards.forEach((card) => {
     if (typeof card.notes !== 'string') card.notes = '';
     if (!PRIORITY_VALUES.includes(card.priority)) card.priority = '';
@@ -59,6 +62,11 @@ export function normalizeBoard(board) {
     if (!isDateString(card.startDate)) card.startDate = '';
     if (!isDateString(card.dueDate)) card.dueDate = '';
     if (!Array.isArray(card.checklist)) card.checklist = [];
+    // Tasks saved before they had their own timestamps take the card's.
+    card.checklist.forEach((item) => {
+      if (typeof item.updatedAt !== 'string') item.updatedAt = card.updatedAt || now();
+      if (typeof item.deleted !== 'boolean') item.deleted = false;
+    });
     if (!Array.isArray(card.comments)) card.comments = [];
     if (typeof card.archived !== 'boolean') card.archived = false;
     if (typeof card.archivedAt !== 'string') card.archivedAt = '';
@@ -91,6 +99,19 @@ export function priorityRank(priority) {
 
 export function priorityLabel(priority) {
   return PRIORITIES.find((p) => p.value === priority)?.label ?? 'None';
+}
+
+// Tasks shown on a card (deleted ones are kept as tombstones for the merge).
+export function liveTasks(card) {
+  return card.checklist.filter((i) => !i.deleted);
+}
+
+// When anything on the card last changed: the card itself or one of its tasks.
+// (Ticking a task stamps only the task, so other devices' edits to the card aren't overwritten.)
+export function lastChanged(card) {
+  return [card.updatedAt, ...card.checklist.map((i) => i.updatedAt)]
+    .filter(Boolean)
+    .reduce((latest, t) => (t > latest ? t : latest), '');
 }
 
 export function liveComments(card) {
@@ -173,8 +194,24 @@ export function formatDateTime(iso) {
   return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
+// ---- Work-in-progress limit ----
+
+export const MAX_LIMIT = 99;
+
+// 0 means "no limit".
+function cleanLimit(value) {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) && n > 0 ? Math.min(n, MAX_LIMIT) : 0;
+}
+
+// True when the column holds more cards than its limit allows.
+export function overLimit(board, column) {
+  return column.limit > 0 && visibleCards(board, column.id).length > column.limit;
+}
+
 // ---- Card field cleaning ----
 
+// The edit form's task list, cleaned. Items are { id, text, done } (no timestamps yet).
 function cleanChecklist(list) {
   if (!Array.isArray(list)) return [];
   return list
@@ -184,6 +221,25 @@ function cleanChecklist(list) {
       done: Boolean(item.done),
     }))
     .filter((item) => item.text);
+}
+
+// Applies the edit form's task list to a card's stored list, task by task:
+// - new or changed tasks get a fresh updatedAt; unchanged ones keep theirs;
+// - tasks removed in the form become tombstones, so a merge can't bring them back.
+// Each task carries its own timestamp, so the merge can combine tasks one by one.
+function applyChecklist(stored, draft) {
+  const time = now();
+  const previous = new Map(stored.map((item) => [item.id, item]));
+  const kept = new Set(draft.map((item) => item.id));
+  const live = draft.map((item) => {
+    const old = previous.get(item.id);
+    const unchanged = old && !old.deleted && old.text === item.text && old.done === item.done;
+    return unchanged ? old : { ...item, updatedAt: time, deleted: false };
+  });
+  const removed = stored
+    .filter((item) => !kept.has(item.id))
+    .map((item) => (item.deleted ? item : { ...item, deleted: true, updatedAt: time }));
+  return [...live, ...removed];
 }
 
 // Keep only known card fields, with sane values.
@@ -206,6 +262,7 @@ export function addColumn(board, name) {
     id: crypto.randomUUID(),
     name: name.trim(),
     order: visibleColumns(board).length,
+    limit: 0,
     updatedAt: now(),
     deleted: false,
   };
@@ -218,6 +275,14 @@ export function renameColumn(board, id, name) {
   const trimmed = name.trim();
   if (!column || !trimmed || column.name === trimmed) return;
   column.name = trimmed;
+  touch(column);
+}
+
+export function setColumnLimit(board, id, limit) {
+  const column = findColumn(board, id);
+  const clean = cleanLimit(limit);
+  if (!column || column.limit === clean) return;
+  column.limit = clean;
   touch(column);
 }
 
@@ -257,7 +322,7 @@ export function addCard(board, columnId, fields) {
     project: clean.project ?? '',
     startDate: clean.startDate ?? '',
     dueDate: clean.dueDate ?? '',
-    checklist: clean.checklist ?? [],
+    checklist: applyChecklist([], clean.checklist ?? []),
     comments: [],
     archived: false,
     archivedAt: '',
@@ -275,6 +340,12 @@ export function updateCard(board, id, fields) {
   if (!card) return;
   const clean = cleanCardFields(fields);
   if ('title' in clean && !clean.title) delete clean.title; // never blank a title
+
+  // Tasks carry their own timestamps: changing them doesn't stamp the card itself.
+  if ('checklist' in clean) {
+    card.checklist = applyChecklist(card.checklist, clean.checklist);
+    delete clean.checklist;
+  }
 
   let changed = false;
   for (const [key, value] of Object.entries(clean)) {
@@ -343,10 +414,10 @@ export function restoreCard(board, id) {
 
 export function setChecklistItemDone(board, cardId, itemId, done) {
   const card = findCard(board, cardId);
-  const item = card?.checklist.find((i) => i.id === itemId);
+  const item = card?.checklist.find((i) => i.id === itemId && !i.deleted);
   if (!item || item.done === done) return;
   item.done = done;
-  touch(card);
+  touch(item); // only the task: an edit to the card on another device still survives
 }
 
 export function addComment(board, cardId, text) {
@@ -378,6 +449,9 @@ export function purgeTombstones(board, nowMs = Date.now()) {
   const expired = (item) => item.deleted && nowMs - (Date.parse(item.updatedAt) || nowMs) > TOMBSTONE_TTL_MS;
   board.columns = board.columns.filter((c) => !expired(c));
   board.cards = board.cards.filter((c) => !expired(c));
+  board.cards.forEach((card) => {
+    if (card.checklist.some(expired)) card.checklist = card.checklist.filter((i) => !expired(i));
+  });
   return board;
 }
 
@@ -395,7 +469,7 @@ export function validBackupBoard(value) {
 // Short description of a backup for the confirmation step.
 export function backupSummary(board) {
   const live = board.cards.filter((c) => !c.deleted);
-  const times = [...board.columns, ...board.cards].map((item) => item.updatedAt).filter(Boolean).sort();
+  const times = [...board.columns.map((c) => c.updatedAt), ...board.cards.map(lastChanged)].filter(Boolean).sort();
   return {
     columns: board.columns.filter((c) => !c.deleted).length,
     cards: live.filter((c) => !c.archived).length,
@@ -408,7 +482,8 @@ export function backupSummary(board) {
 // device. Devices merge instead of overwriting (newer updatedAt wins), so:
 // - every item in the backup gets a fresh updatedAt, so it beats other devices' copies;
 // - every item missing from the backup becomes a fresh tombstone, so no device merges it back;
-// - comments missing from the backup are marked deleted, for the same reason.
+// - comments missing from the backup are marked deleted, for the same reason;
+// - tasks get the same treatment as cards (fresh timestamps, fresh tombstones).
 // Pure: returns a new board, never modifies its inputs.
 export function restoreFromBackup(current, backup, nowIso = now()) {
   const restored = structuredClone(backup);
@@ -423,11 +498,18 @@ export function restoreFromBackup(current, backup, nowIso = now()) {
   ];
   const cards = [
     ...restored.cards.map((card) => {
+      const currentCard = currentCards.get(card.id);
       const kept = new Set(card.comments.map((c) => c.id));
-      const dropped = (currentCards.get(card.id)?.comments || [])
+      const dropped = (currentCard?.comments || [])
         .filter((c) => !kept.has(c.id))
         .map((c) => ({ ...structuredClone(c), deleted: true }));
-      return { ...card, comments: [...card.comments, ...dropped], updatedAt: nowIso };
+      const keptTasks = new Set(card.checklist.map((i) => i.id));
+      const droppedTasks = (currentCard?.checklist || []).filter((i) => !keptTasks.has(i.id));
+      const checklist = [
+        ...card.checklist.map((i) => ({ ...i, updatedAt: nowIso })),
+        ...droppedTasks.map(tombstone),
+      ];
+      return { ...card, checklist, comments: [...card.comments, ...dropped], updatedAt: nowIso };
     }),
     ...current.cards.filter((c) => !backupCardIds.has(c.id)).map(tombstone),
   ];

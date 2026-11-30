@@ -45,7 +45,7 @@ icons/           # PWA icons
 {
   "schema": 1,
   "columns": [
-    { "id": "uuid", "name": "To Do", "order": 0, "updatedAt": "ISO", "deleted": false }
+    { "id": "uuid", "name": "To Do", "order": 0, "limit": 0, "updatedAt": "ISO", "deleted": false }
   ],
   "cards": [
     {
@@ -57,7 +57,7 @@ icons/           # PWA icons
       "project": "string",
       "startDate": "YYYY-MM-DD or empty",
       "dueDate": "YYYY-MM-DD or empty",
-      "checklist": [ { "id": "uuid", "text": "string", "done": false } ],
+      "checklist": [ { "id": "uuid", "text": "string", "done": false, "updatedAt": "ISO", "deleted": false } ],
       "comments": [ { "id": "uuid", "text": "string", "createdAt": "ISO", "deleted": false } ],
       "archived": false,
       "archivedAt": "ISO or empty",
@@ -73,7 +73,9 @@ icons/           # PWA icons
 - IDs from `crypto.randomUUID()`.
 - Every mutation sets `updatedAt` to now.
 - **Deletes are tombstones**: set `deleted: true` and update `updatedAt`; hide them in the UI. Without tombstones, the merge would bring deleted items back. Tombstones older than 30 days may be purged on save.
-- Default columns on a fresh board: To Do, Doing, Done.
+- Default columns on a fresh board: To Do, In Progress, Done.
+- Column `limit` is an optional work-in-progress limit (0 = none, max 99). The card count shows "n/limit" and turns amber when the column has more cards than the limit. It is a warning only; it never blocks a move.
+- Tasks (checklist items) carry their own `updatedAt` and are deleted as tombstones. Ticking a task stamps only the task, never the card, so the merge can combine tasks one by one.
 - UI labels: `title` = Name, `notes` = Description, `checklist` = Tasks. A card's Status is its column. Duration is computed from the dates, never stored. The rightmost column counts as "done" (no overdue flag).
 - `normalizeBoard()` fills missing card fields, so older boards still load.
 - Archived cards are hidden from the board, listed under "Archived", read-only until restored. Archive is not delete.
@@ -117,6 +119,10 @@ The app needs three things from M on each device:
 
 **Lock.** A "Lock" button, plus auto-lock after 4 hours of inactivity. Locking wipes the key, token, and board from memory and returns to the unlock screen.
 
+**Change passphrase.** A settings option (current passphrase, then the new one twice, at least 12 characters). It checks the current passphrase by decrypting the stored token, fetches and merges GitHub's latest board, encrypts it with a key from the new passphrase and a **new salt**, and saves it to GitHub. Only after GitHub accepts it does this device switch: the token and the cache are re-encrypted with the new key. If anything fails before that, nothing has changed. Needs a connection.
+
+**Passphrase changed on another device.** A device still on the old key sees a different salt on GitHub. It stops syncing, keeps its board in memory, and asks for the new passphrase. The new passphrase must open GitHub's board; then the token is re-encrypted, local changes are merged in and pushed. On such a device, unlock with the old passphrase once (its token is still under the old key). Old backups keep needing the passphrase they were made with.
+
 **Reset device.** A settings option that clears this device's stored config and encrypted token (with confirmation). It does not touch the remote file.
 
 ## Local cache
@@ -151,6 +157,7 @@ Merge `local` and `remote` boards item by item:
 - Union of all columns and all cards by `id`.
 - When an id exists on both sides, keep the one with the newer `updatedAt` (tombstones included).
 - Exception: when both sides have the same card, merge its `comments` by `id` union (a comment deleted on either side stays deleted), so comments added on two devices both survive. Other card fields follow the newer `updatedAt`.
+- Tasks are merged by `id` too: for each task the newer `updatedAt` wins (tombstones included). Order follows the newer card's list, with tasks only the other side has appended in that side's order.
 - Exact `updatedAt` ties are broken deterministically (tombstone first, then content order), so both devices converge on the same result.
 - A live card whose column was deleted on the other side is moved to the first live column.
 - Pure function with no side effects, so it is easy to test.
@@ -177,6 +184,10 @@ Merge `local` and `remote` boards item by item:
 - Use a versioned cache name and delete old caches on activate, so updates actually reach the phone.
 - **Bump `VERSION` in `sw.js` whenever any app-shell file changes**, or installed copies keep the old app.
 - The service worker is not registered on localhost (so edits show on reload) unless the URL has `?sw=1`.
+
+## Tests
+
+`node --test` runs the unit tests in `tests/` (Node's built-in runner, no dependencies): merge, board mutations, restore, crypto. Run them after any change to `merge.js`, `board.js` or `crypto.js`. Tests use fake data only.
 
 ## Milestones
 
