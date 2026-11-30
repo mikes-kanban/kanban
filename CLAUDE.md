@@ -71,11 +71,12 @@ icons/           # PWA icons
 ```
 
 - IDs from `crypto.randomUUID()`.
-- Every mutation sets `updatedAt` to now.
+- Every mutation sets `updatedAt` to now on the item it changes (a task tick stamps the task; a comment carries its `createdAt`).
 - **Deletes are tombstones**: set `deleted: true` and update `updatedAt`; hide them in the UI. Without tombstones, the merge would bring deleted items back. Tombstones older than 30 days may be purged on save.
 - Default columns on a fresh board: To Do, In Progress, Done.
 - Column `limit` is an optional work-in-progress limit (0 = none, max 99). The card count shows "n/limit" and turns amber when the column has more cards than the limit. It is a warning only; it never blocks a move.
 - Tasks (checklist items) carry their own `updatedAt` and are deleted as tombstones. Ticking a task stamps only the task, never the card, so the merge can combine tasks one by one.
+- Adding or deleting a comment does not stamp the card either (comments merge by id). The card's displayed "Updated" time is the latest of the card, its tasks and its comments.
 - UI labels: `title` = Name, `notes` = Description, `checklist` = Tasks. A card's Status is its column. Duration is computed from the dates, never stored. The rightmost column counts as "done" (no overdue flag).
 - `normalizeBoard()` fills missing card fields, so older boards still load.
 - Archived cards are hidden from the board, listed under "Archived", read-only until restored. Archive is not delete.

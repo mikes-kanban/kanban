@@ -116,3 +116,16 @@ test('setting the same limit again does not stamp the column', async () => {
   B.setColumnLimit(b, col.id, '3');
   assert.equal(col.updatedAt, time);
 });
+
+test('adding or deleting a comment does not stamp the card', async () => {
+  const { b, c } = boardWithCard();
+  const cardTime = c.updatedAt;
+  await tick();
+  const comment = B.addComment(b, c.id, 'hello');
+  assert.equal(c.updatedAt, cardTime);
+  assert.equal(B.lastChanged(c), comment.createdAt, '"Updated" still shows the new comment');
+  await tick();
+  B.deleteComment(b, c.id, comment.id);
+  assert.equal(c.updatedAt, cardTime);
+  assert.equal(B.liveComments(c).length, 0);
+});

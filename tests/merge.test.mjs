@@ -150,6 +150,27 @@ test('tasks: exact ties converge, merge is idempotent', () => {
   assert.ok(same(mergeBoards(m, R), m));
 });
 
+// ---- Comments vs. card edits ----
+
+test('comment added on one device, card edited on the other: both survive', () => {
+  // Phone adds a comment (card untouched); laptop edits the description (card newer).
+  const laptop = board(base, [card('a', 'c1', 5, { notes: 'new notes' })]);
+  const phone = board(base, [card('a', 'c1', 1, { comments: [comment('hi', 7)] })]);
+  for (const m of [mergeBoards(laptop, phone), mergeBoards(phone, laptop)]) {
+    const a = find(m, 'a');
+    assert.equal(a.notes, 'new notes');
+    assert.equal(a.comments.map((c) => c.id).join(), 'hi');
+  }
+});
+
+test('comment deleted on one device, card edited on the other: both survive', () => {
+  const laptop = board(base, [card('a', 'c1', 5, { notes: 'new notes', comments: [comment('x', 1)] })]);
+  const phone = board(base, [card('a', 'c1', 1, { comments: [comment('x', 1, { deleted: true })] })]);
+  const a = find(mergeBoards(laptop, phone), 'a');
+  assert.equal(a.notes, 'new notes');
+  assert.equal(a.comments[0].deleted, true);
+});
+
 test('timestamps in helpers are ordered (sanity)', () => {
   assert.ok(T(1) < T(2));
 });

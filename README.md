@@ -130,13 +130,15 @@ CLAUDE.md           the full project brief and spec
 - **Card limit:** tap a column's name to set an optional work-in-progress limit. The count shows "4/3" in amber when the column has more cards than the limit. It's a warning, never a block.
 - **Tasks merge one by one.** Each task has its own "last updated" time, and ticking a task no longer counts as editing the whole card. Ticking tasks on the phone while editing the same card on the laptop now keeps both. Deleted tasks stay deleted.
 - **Change passphrase** in Settings. It re-encrypts the board on GitHub (with a new salt) and the token on this device, in an order that never locks you out if it fails halfway. Other devices notice on their next sync and ask for the new passphrase, keeping any unsynced changes. On those devices, unlock with the old passphrase one last time. Old backups still need the old passphrase.
+- **Comments no longer count as editing the card,** so a comment added on one device can't undo an edit made to the same card on another.
 - **Tests** live in `tests/` and run with `node --test`.
 
 ## Open items and notes
 
 - **Auto-lock is 4 hours** on every device (changed from the original 15 minutes). The Lock button locks immediately. The auto-lock mainly guards an unlocked device left unattended, so keep a screen lock on the laptop and phone.
 - **"Move to…" arrow sizes:** the phone's native picker draws ← and → at different sizes. Deferred.
-- **Merge granularity:** comments and tasks are merged one by one. The other card fields (name, description, dates and so on) are merged as one unit: if two devices edit them on the same card, the later edit wins. Adding or deleting a comment still counts as an edit to the card.
+- **Merge granularity:** comments and tasks are merged one by one, and neither counts as an edit to the card. The other card fields (name, description, dates and so on) are merged as one unit: if two devices edit them on the same card, the later edit wins.
+- **Deleted cards stay deleted:** ticking a task or commenting on a card that another device has deleted doesn't bring the card back.
 - **iPhone Safari** deletes a website's stored data after 7 days without a visit. The board is safe on GitHub, but that device then needs setup again. Home-screen apps (Milestone 6) are exempt.
 - **GitHub token** expires Nov 26, 2027. Replace it in Settings on each device before then.
 - **Own web address:** browsers treat every GitHub Pages site under one `*.github.io` address as one website, with shared storage and access to each other's windows. The app therefore lives in its own GitHub organization, `mikes-kanban`, which holds nothing else. It moved there from `miketocoding.github.io/kanban/`, which it had shared with other sites. **Never add another Pages site to `mikes-kanban`.**

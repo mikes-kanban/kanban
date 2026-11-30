@@ -106,10 +106,11 @@ export function liveTasks(card) {
   return card.checklist.filter((i) => !i.deleted);
 }
 
-// When anything on the card last changed: the card itself or one of its tasks.
-// (Ticking a task stamps only the task, so other devices' edits to the card aren't overwritten.)
+// When anything on the card last changed: the card itself, a task, or a new comment.
+// (Ticking a task or adding a comment doesn't stamp the card, so other devices' edits
+// to the card aren't overwritten.)
 export function lastChanged(card) {
-  return [card.updatedAt, ...card.checklist.map((i) => i.updatedAt)]
+  return [card.updatedAt, ...card.checklist.map((i) => i.updatedAt), ...card.comments.map((c) => c.createdAt)]
     .filter(Boolean)
     .reduce((latest, t) => (t > latest ? t : latest), '');
 }
@@ -426,7 +427,8 @@ export function addComment(board, cardId, text) {
   if (!card || !clean) return null;
   const comment = { id: crypto.randomUUID(), text: clean, createdAt: now(), deleted: false };
   card.comments.push(comment);
-  touch(card);
+  // The card itself isn't stamped: comments merge one by one, so a comment added here
+  // never overwrites an edit made to the card on another device.
   return comment;
 }
 
@@ -435,8 +437,7 @@ export function deleteComment(board, cardId, commentId) {
   const card = findCard(board, cardId);
   const comment = card?.comments.find((c) => c.id === commentId);
   if (!comment || comment.deleted) return;
-  comment.deleted = true;
-  touch(card);
+  comment.deleted = true; // the merge keeps a comment deleted if either side deleted it
 }
 
 // ---- Tombstone purge ----
