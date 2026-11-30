@@ -132,6 +132,7 @@ CLAUDE.md           the full project brief and spec
 - **Change passphrase** in Settings. It re-encrypts the board on GitHub (with a new salt) and the token on this device, in an order that never locks you out if it fails halfway. Other devices notice on their next sync and ask for the new passphrase, keeping any unsynced changes. On those devices, unlock with the old passphrase one last time. Old backups still need the old passphrase.
 - **Comments no longer count as editing the card,** so a comment added on one device can't undo an edit made to the same card on another.
 - **Duplicate a card:** open a card → **Duplicate**. The Create form opens pre-filled (name gets "(copy)"; description, priority, project, dates and tasks copied, tasks unticked; comments not copied). Nothing is added until you press Create. The copy goes right below the original.
+- **Automatic dates:** the first time a card leaves the leftmost column (To Do), it gets today as its start date, unless it already has one or its due date has passed. Cards reaching the rightmost column get a **Completed** date (cleared if the card is moved back out, editable by hand), and the card view shows how long the card **took**. Dates the app fills in show the year and time, like Created and Updated; dates picked by hand show the year.
 - **Tests** live in `tests/` and run with `node --test`.
 
 ## Open items and notes

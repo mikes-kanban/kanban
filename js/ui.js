@@ -104,7 +104,7 @@ export function clearBoard() {
   resetTransientState();
   root.replaceChildren();
 
-  const fields = ['search', 'card-title', 'card-notes', 'card-project', 'card-start', 'card-due',
+  const fields = ['search', 'card-title', 'card-notes', 'card-project', 'card-start', 'card-due', 'card-completed',
     'checklist-new', 'comment-text', 'archive-search', 'column-name', 'column-limit'];
   fields.forEach((id) => { $(id).value = ''; });
 
@@ -316,8 +316,7 @@ function render() {
 
 // The rightmost column is treated as "done": its cards are never flagged overdue.
 function isDoneColumnId(columnId) {
-  const columns = Board.visibleColumns(board);
-  return columns.length > 1 && columns[columns.length - 1].id === columnId;
+  return Board.isDoneColumn(board, columnId);
 }
 
 function renderColumn(column, columns, isLast) {
@@ -822,6 +821,10 @@ function renderViewComments(card, readOnly) {
   $('view-comments').replaceChildren(...items);
 }
 
+function days(n) {
+  return `${n} day${n === 1 ? '' : 's'}`;
+}
+
 function renderViewDetails(card) {
   const none = () => el('span', { className: 'muted', text: 'None' });
   const duration = Board.durationDays(card.startDate, card.dueDate);
@@ -830,12 +833,15 @@ function renderViewDetails(card) {
   const rows = [
     ['Priority', priorityBadge(card.priority) || none()],
     ['Project', card.project ? projectLozenge(card.project) : none()],
-    ['Start date', card.startDate ? el('span', { text: Board.formatDate(card.startDate) }) : none()],
+    ['Start date', card.startDate ? el('span', { text: Board.formatDayAndTime(card.startDate, card.startedAt) }) : none()],
     ['Due date', card.dueDate ? dueBadge(Board.formatDate(card.dueDate), dueState) : none()],
-    ['Duration', duration && duration > 0 ? el('span', { text: `${duration} day${duration === 1 ? '' : 's'}` }) : none()],
+    ['Duration', duration && duration > 0 ? el('span', { text: days(duration) }) : none()],
+    ['Completed', card.completedDate ? el('span', { text: Board.formatDayAndTime(card.completedDate, card.completedAt) }) : none()],
     ['Created', el('span', { text: Board.formatDateTime(card.createdAt) })],
     ['Updated', el('span', { text: Board.formatDateTime(Board.lastChanged(card)) })],
   ];
+  const took = Board.tookDays(card);
+  if (took) rows.splice(rows.findIndex(([label]) => label === 'Completed') + 1, 0, ['Took', el('span', { text: days(took) })]);
   if (card.archived) rows.push(['Archived', el('span', { text: Board.formatDateTime(card.archivedAt) })]);
 
   $('view-details').replaceChildren(...rows.flatMap(([label, value]) => [
@@ -890,6 +896,7 @@ function openCardDialog({ card = null, columnId = null, copyOf = null }) {
   $('card-project').value = source ? source.project : '';
   $('card-start').value = source ? source.startDate : '';
   $('card-due').value = source ? source.dueDate : '';
+  $('card-completed').value = isEdit ? card.completedDate : ''; // a copy isn't finished
   $('checklist-new').value = '';
 
   const columns = Board.visibleColumns(board).map((c) => ({ value: c.id, label: c.name }));
@@ -920,6 +927,7 @@ function saveCardDialog() {
     project: $('card-project').value,
     startDate: $('card-start').value,
     dueDate: $('card-due').value,
+    completedDate: $('card-completed').value,
     checklist: cardDraft.checklist,
   };
   const duration = Board.durationDays(fields.startDate, fields.dueDate);

@@ -136,3 +136,149 @@ test('a duplicate is named "… (copy)" and stays within the length limit', () =
   assert.equal(B.copyTitle(long).length, 200);
   assert.ok(B.copyTitle(long).endsWith(' (copy)'));
 });
+
+// ---- Automatic start and completed dates ----
+
+// Board with To Do, In Progress, Done. Dates are relative to today.
+function datedBoard() {
+  const b = B.createBoard();
+  const [todo, doing, done] = B.visibleColumns(b);
+  return { b, todo, doing, done, today: B.todayString() };
+}
+const dayOffset = (n) => {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  const pad = (x) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+test('leaving To Do fills an empty start date with today', () => {
+  const { b, todo, doing, today } = datedBoard();
+  const c = B.addCard(b, todo.id, { title: 'A' });
+  assert.equal(c.startDate, '');
+  B.moveCard(b, c.id, doing.id, 0);
+  assert.equal(c.startDate, today);
+});
+
+test('any column after To Do counts, including going straight to Done', () => {
+  const { b, todo, done, today } = datedBoard();
+  const extra = B.addColumn(b, 'Blocked');
+  B.moveColumn(b, extra.id, 2); // between In Progress and Done
+  const c = B.addCard(b, todo.id, { title: 'A' });
+  B.moveCard(b, c.id, extra.id, 0);
+  assert.equal(c.startDate, today);
+  const d = B.addCard(b, todo.id, { title: 'B' });
+  B.moveCard(b, d.id, done.id, 0);
+  assert.equal(d.startDate, today);
+  assert.equal(B.tookDays(d), 1);
+});
+
+test('an existing start date is never overwritten', () => {
+  const { b, todo, doing } = datedBoard();
+  const c = B.addCard(b, todo.id, { title: 'A', startDate: '2026-01-05' });
+  B.moveCard(b, c.id, doing.id, 0);
+  assert.equal(c.startDate, '2026-01-05');
+});
+
+test('no start date when the due date has already passed', () => {
+  const { b, todo, doing } = datedBoard();
+  const c = B.addCard(b, todo.id, { title: 'A', dueDate: dayOffset(-1) });
+  B.moveCard(b, c.id, doing.id, 0);
+  assert.equal(c.startDate, '');
+  const d = B.addCard(b, todo.id, { title: 'B', dueDate: B.todayString() });
+  B.moveCard(b, d.id, doing.id, 0);
+  assert.equal(d.startDate, B.todayString(), 'due today is fine');
+});
+
+test('moving back to To Do keeps the start date; staying in To Do sets nothing', () => {
+  const { b, todo, doing, today } = datedBoard();
+  const c = B.addCard(b, todo.id, { title: 'A' });
+  B.moveCard(b, c.id, doing.id, 0);
+  B.moveCard(b, c.id, todo.id, 0);
+  assert.equal(c.startDate, today);
+  const plain = B.addCard(b, todo.id, { title: 'B' });
+  B.moveCard(b, plain.id, todo.id, 0);
+  assert.equal(plain.startDate, '');
+});
+
+test('a card created in To Do has no start date; created in In Progress, it does', () => {
+  const { b, todo, doing, today } = datedBoard();
+  assert.equal(B.addCard(b, todo.id, { title: 'A' }).startDate, '');
+  assert.equal(B.addCard(b, doing.id, { title: 'B' }).startDate, today);
+});
+
+test('reaching the done column sets completed; leaving it clears completed', () => {
+  const { b, todo, doing, done, today } = datedBoard();
+  const c = B.addCard(b, todo.id, { title: 'A' });
+  B.moveCard(b, c.id, doing.id, 0);
+  B.moveCard(b, c.id, done.id, 0);
+  assert.equal(c.completedDate, today);
+  B.moveCard(b, c.id, doing.id, 0);
+  assert.equal(c.completedDate, '', 'reopened');
+  assert.equal(c.startDate, today, 'start date kept');
+});
+
+test('a completed date set by hand is kept when the card reaches done', () => {
+  const { b, todo, done } = datedBoard();
+  const c = B.addCard(b, todo.id, { title: 'A' });
+  B.updateCard(b, c.id, { completedDate: '2026-11-20' });
+  B.moveCard(b, c.id, done.id, 0);
+  assert.equal(c.completedDate, '2026-11-20');
+});
+
+test('a card created in done is completed today; with one column nothing counts as done', () => {
+  const { b, done, today } = datedBoard();
+  assert.equal(B.addCard(b, done.id, { title: 'A' }).completedDate, today);
+  const single = { schema: 1, columns: [], cards: [] };
+  const only = B.addColumn(single, 'Only');
+  const lone = B.addCard(single, only.id, { title: 'B' });
+  assert.equal(lone.completedDate, '');
+  assert.equal(lone.startDate, '');
+});
+
+test('"took" counts start to completed, inclusive', () => {
+  assert.equal(B.tookDays({ startDate: '2026-11-01', completedDate: '2026-11-01' }), 1);
+  assert.equal(B.tookDays({ startDate: '2026-11-01', completedDate: '2026-11-10' }), 10);
+  assert.equal(B.tookDays({ startDate: '2026-11-10', completedDate: '2026-11-01' }), null);
+  assert.equal(B.tookDays({ startDate: '', completedDate: '2026-11-01' }), null);
+});
+
+test('older boards get the new fields', () => {
+  const b = B.normalizeBoard({
+    schema: 1,
+    columns: [{ id: 'c1', name: 'X', order: 0, autoStart: true, updatedAt: '2026-01-01T00:00:00.000Z', deleted: false }],
+    cards: [{ id: 'a', columnId: 'c1', title: 'A', order: 0, updatedAt: '2026-01-01T00:00:00.000Z', deleted: false }],
+  });
+  assert.equal('autoStart' in b.columns[0], false);
+  assert.equal(b.cards[0].completedDate, '');
+});
+
+test('automatic dates record the exact time; changing a date by hand drops it', () => {
+  const { b, todo, doing, done } = datedBoard();
+  const c = B.addCard(b, todo.id, { title: 'A' });
+  B.moveCard(b, c.id, doing.id, 0);
+  assert.ok(c.startedAt && c.startedAt.length > 10, 'startedAt set');
+  B.moveCard(b, c.id, done.id, 0);
+  assert.ok(c.completedAt, 'completedAt set');
+  B.updateCard(b, c.id, { title: 'A' }); // unrelated edit keeps them
+  assert.ok(c.startedAt && c.completedAt);
+  B.updateCard(b, c.id, { startDate: '2026-11-01', completedDate: '2026-11-20' });
+  assert.equal(c.startedAt, '');
+  assert.equal(c.completedAt, '');
+  B.moveCard(b, c.id, doing.id, 0);
+  assert.equal(c.completedDate, '');
+  assert.equal(c.completedAt, '');
+});
+
+test('date display: year always, time when the app set it', () => {
+  const at = new Date(2026, 10, 30, 13, 52).toISOString(); // Nov 30, 2026, 1:52 PM local time
+  const withTime = B.formatDayAndTime('2026-11-30', at);
+  assert.match(withTime, /2026/);
+  assert.match(withTime, /52/, `has the time: ${withTime}`);
+  assert.equal(withTime, B.formatDateTime(at), 'same format as Created / Updated');
+  const dayOnly = B.formatDayAndTime('2026-11-30', '');
+  assert.match(dayOnly, /2026/);
+  assert.doesNotMatch(dayOnly, /52/);
+  assert.equal(B.formatDayAndTime('2026-11-29', at), B.formatDayAndTime('2026-11-29', ''), 'time ignored if it is for another day');
+  assert.equal(B.formatDayAndTime('', at), '');
+});

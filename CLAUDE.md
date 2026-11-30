@@ -57,6 +57,9 @@ icons/           # PWA icons
       "project": "string",
       "startDate": "YYYY-MM-DD or empty",
       "dueDate": "YYYY-MM-DD or empty",
+      "completedDate": "YYYY-MM-DD or empty",
+      "startedAt": "ISO or empty",
+      "completedAt": "ISO or empty",
       "checklist": [ { "id": "uuid", "text": "string", "done": false, "updatedAt": "ISO", "deleted": false } ],
       "comments": [ { "id": "uuid", "text": "string", "createdAt": "ISO", "deleted": false } ],
       "archived": false,
@@ -75,6 +78,11 @@ icons/           # PWA icons
 - **Deletes are tombstones**: set `deleted: true` and update `updatedAt`; hide them in the UI. Without tombstones, the merge would bring deleted items back. Tombstones older than 30 days may be purged on save.
 - Default columns on a fresh board: To Do, In Progress, Done.
 - Column `limit` is an optional work-in-progress limit (0 = none, max 99). The card count shows "n/limit" and turns amber when the column has more cards than the limit. It is a warning only; it never blocks a move.
+- **Automatic dates** (applied in `moveCard` and `addCard`, so every way of moving a card counts):
+  - The leftmost column (To Do) means "not started". A card landing in any other column gets today as its start date if it has none, unless the due date has already passed. Moving back never clears it. There is no setting for this.
+  - The rightmost ("done") column sets `completedDate` to today if empty; moving a card out of it clears `completedDate`. It can also be edited by hand.
+  - When the app sets one of these dates it also records the exact time (`startedAt`, `completedAt`), and the card view shows date, year and time like Created / Updated. A date changed by hand in the form drops its time (the date picker has none) and shows date and year only.
+  - The card view shows "Took N days" (start to completed, inclusive) when both are set. Duration stays start to due.
 - Tasks (checklist items) carry their own `updatedAt` and are deleted as tombstones. Ticking a task stamps only the task, never the card, so the merge can combine tasks one by one.
 - Adding or deleting a comment does not stamp the card either (comments merge by id). The card's displayed "Updated" time is the latest of the card, its tasks and its comments.
 - UI labels: `title` = Name, `notes` = Description, `checklist` = Tasks. A card's Status is its column. Duration is computed from the dates, never stored. The rightmost column counts as "done" (no overdue flag).

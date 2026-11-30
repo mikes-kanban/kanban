@@ -54,6 +54,7 @@ export function createBoard() {
 export function normalizeBoard(board) {
   board.columns.forEach((column) => {
     column.limit = cleanLimit(column.limit);
+    delete column.autoStart; // from a short-lived version with a per-column setting
   });
   board.cards.forEach((card) => {
     if (typeof card.notes !== 'string') card.notes = '';
@@ -61,6 +62,9 @@ export function normalizeBoard(board) {
     if (typeof card.project !== 'string') card.project = '';
     if (!isDateString(card.startDate)) card.startDate = '';
     if (!isDateString(card.dueDate)) card.dueDate = '';
+    if (!isDateString(card.completedDate)) card.completedDate = '';
+    if (typeof card.startedAt !== 'string') card.startedAt = '';
+    if (typeof card.completedAt !== 'string') card.completedAt = '';
     if (!Array.isArray(card.checklist)) card.checklist = [];
     // Tasks saved before they had their own timestamps take the card's.
     card.checklist.forEach((item) => {
@@ -119,6 +123,18 @@ export function liveComments(card) {
   return card.comments.filter((c) => !c.deleted);
 }
 
+// The leftmost column holds work not started yet (To Do). A card leaving it gets a start date.
+export function isBacklogColumn(board, columnId) {
+  const columns = visibleColumns(board);
+  return columns.length > 1 && columns[0].id === columnId;
+}
+
+// The rightmost column counts as "done": no overdue warnings, and cards get a completed date.
+export function isDoneColumn(board, columnId) {
+  const columns = visibleColumns(board);
+  return columns.length > 1 && columns[columns.length - 1].id === columnId;
+}
+
 export function findColumn(board, id) {
   return board.columns.find((c) => c.id === id && !c.deleted) || null;
 }
@@ -154,9 +170,20 @@ function dayNumber(dateString) {
 }
 
 export function todayString() {
-  const d = new Date();
+  return localDateString(new Date());
+}
+
+// "YYYY-MM-DD" for a Date, in this device's time zone.
+function localDateString(d) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+// How long a finished card took: start to completed, inclusive (same day = 1 day).
+// Null unless both dates are set and in order.
+export function tookDays(card) {
+  const days = durationDays(card.startDate, card.completedDate);
+  return days !== null && days >= 1 ? days : null;
 }
 
 // Inclusive length in days (start and due on the same day = 1 day).
@@ -187,6 +214,16 @@ export function formatDate(dateString) {
   const options = { month: 'short', day: 'numeric' };
   if (y !== new Date().getFullYear()) options.year = 'numeric';
   return date.toLocaleDateString(undefined, options);
+}
+
+// A day with its year, plus the time when we know it: "Nov 30, 2026, 1:52 PM" or "Nov 30, 2026".
+// `iso` is the exact time the app set the date (startedAt / completedAt), or ''.
+export function formatDayAndTime(dateString, iso) {
+  if (!isDateString(dateString)) return '';
+  const exact = iso ? new Date(iso) : null;
+  if (exact && !Number.isNaN(exact.getTime()) && localDateString(exact) === dateString) return formatDateTime(iso);
+  const [y, m, d] = dateString.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { dateStyle: 'medium' });
 }
 
 export function formatDateTime(iso) {
@@ -252,6 +289,7 @@ function cleanCardFields(fields) {
   if ('project' in fields) out.project = String(fields.project).trim().slice(0, LIMITS.project);
   if ('startDate' in fields) out.startDate = isDateString(fields.startDate) ? fields.startDate : '';
   if ('dueDate' in fields) out.dueDate = isDateString(fields.dueDate) ? fields.dueDate : '';
+  if ('completedDate' in fields) out.completedDate = isDateString(fields.completedDate) ? fields.completedDate : '';
   if ('checklist' in fields) out.checklist = cleanChecklist(fields.checklist);
   return out;
 }
@@ -323,6 +361,9 @@ export function addCard(board, columnId, fields) {
     project: clean.project ?? '',
     startDate: clean.startDate ?? '',
     dueDate: clean.dueDate ?? '',
+    completedDate: clean.completedDate ?? '',
+    startedAt: '', // exact time, only when the app set startDate itself
+    completedAt: '', // same, for completedDate
     checklist: applyChecklist([], clean.checklist ?? []),
     comments: [],
     archived: false,
@@ -333,7 +374,33 @@ export function addCard(board, columnId, fields) {
     deleted: false,
   };
   board.cards.push(card);
+  applyArrival(board, card);
   return card;
+}
+
+// Dates filled in automatically when a card lands in a column (new, or moved there):
+// - any column except the leftmost (To Do) means work has started: an EMPTY start date
+//   becomes today, unless the due date has already passed (start would then be after due);
+// - the done (rightmost) column sets the completed date to today if it's empty;
+// - leaving the done column clears the completed date (the card was reopened).
+// Changes the card in place; the caller stamps updatedAt.
+function applyArrival(board, card, fromColumnId = null) {
+  const today = todayString();
+  const time = now();
+  const started = visibleColumns(board).length > 1 && !isBacklogColumn(board, card.columnId);
+  if (started && !card.startDate && !(card.dueDate && card.dueDate < today)) {
+    card.startDate = today;
+    card.startedAt = time;
+  }
+  if (isDoneColumn(board, card.columnId)) {
+    if (!card.completedDate) {
+      card.completedDate = today;
+      card.completedAt = time;
+    }
+  } else if (fromColumnId && isDoneColumn(board, fromColumnId)) {
+    card.completedDate = '';
+    card.completedAt = '';
+  }
 }
 
 // Name for a duplicated card: "Name (copy)", kept within the title length limit.
@@ -359,6 +426,9 @@ export function updateCard(board, id, fields) {
     if (JSON.stringify(card[key]) !== JSON.stringify(value)) {
       card[key] = value;
       changed = true;
+      // A date picked by hand has no time of day, so drop the app's exact time for it.
+      if (key === 'startDate') card.startedAt = '';
+      if (key === 'completedDate') card.completedAt = '';
     }
   }
   if (changed) touch(card);
@@ -383,6 +453,7 @@ export function moveCard(board, id, toColumnId, toIndex) {
 
   if (fromColumnId !== toColumnId) {
     card.columnId = toColumnId;
+    applyArrival(board, card, fromColumnId);
     touch(card);
     renumber(visibleCards(board, fromColumnId));
   }
