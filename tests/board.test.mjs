@@ -129,3 +129,10 @@ test('adding or deleting a comment does not stamp the card', async () => {
   assert.equal(c.updatedAt, cardTime);
   assert.equal(B.liveComments(c).length, 0);
 });
+
+test('a duplicate is named "… (copy)" and stays within the length limit', () => {
+  assert.equal(B.copyTitle('Plan trip'), 'Plan trip (copy)');
+  const long = 'x'.repeat(200);
+  assert.equal(B.copyTitle(long).length, 200);
+  assert.ok(B.copyTitle(long).endsWith(' (copy)'));
+});

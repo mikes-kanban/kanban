@@ -13,7 +13,7 @@
 // SECURITY: only same-origin GET requests for app files are handled. Requests to
 // api.github.com (the encrypted board, the token) are never intercepted or cached.
 
-const VERSION = 'v7';
+const VERSION = 'v8';
 const CACHE = `kanban-shell-${VERSION}`;
 const CACHE_PREFIX = 'kanban-shell-';
 

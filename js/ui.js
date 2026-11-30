@@ -677,6 +677,12 @@ function wireViewDialog() {
     if (card) openCardDialog({ card }); // opens on top; Save refreshes this view
   });
 
+  // Opens the Create form pre-filled from this card; nothing is added until you save.
+  $('view-duplicate').addEventListener('click', () => {
+    const card = Board.findCard(board, viewCardId);
+    if (card) openCardDialog({ copyOf: card });
+  });
+
   $('view-status').addEventListener('change', (e) => {
     if (!viewCardId) return;
     Board.moveCard(board, viewCardId, e.target.value, Infinity);
@@ -863,27 +869,33 @@ function wireCardDialog() {
   });
 }
 
-// Pass { card } to edit, or { columnId } to create a new card in that column.
-function openCardDialog({ card = null, columnId = null }) {
+// Pass { card } to edit, { columnId } to create a new card in that column,
+// or { copyOf } to create a new card pre-filled from an existing one (Duplicate).
+function openCardDialog({ card = null, columnId = null, copyOf = null }) {
   const isEdit = Boolean(card);
+  const source = card || copyOf; // where the form's values come from, if anywhere
   cardDraft = {
     cardId: isEdit ? card.id : null,
+    copyOfId: copyOf ? copyOf.id : null,
     checklist: isEdit ? Board.liveTasks(card).map(({ id, text, done }) => ({ id, text, done })) : [],
   };
+  // A copy gets the same tasks under new ids, all unticked.
+  if (copyOf) cardDraft.checklist = Board.liveTasks(copyOf).map(({ text }) => ({ id: crypto.randomUUID(), text, done: false }));
 
-  $('card-dialog-title').textContent = isEdit ? 'Edit card' : 'Create card';
+  $('card-dialog-title').textContent = isEdit ? 'Edit card' : copyOf ? 'Duplicate card' : 'Create card';
   $('card-submit').textContent = isEdit ? 'Save' : 'Create';
 
-  $('card-title').value = isEdit ? card.title : '';
-  $('card-notes').value = isEdit ? card.notes : '';
-  $('card-project').value = isEdit ? card.project : '';
-  $('card-start').value = isEdit ? card.startDate : '';
-  $('card-due').value = isEdit ? card.dueDate : '';
+  $('card-title').value = isEdit ? card.title : copyOf ? Board.copyTitle(copyOf.title) : '';
+  $('card-notes').value = source ? source.notes : '';
+  $('card-project').value = source ? source.project : '';
+  $('card-start').value = source ? source.startDate : '';
+  $('card-due').value = source ? source.dueDate : '';
   $('checklist-new').value = '';
 
   const columns = Board.visibleColumns(board).map((c) => ({ value: c.id, label: c.name }));
-  setOptions($('card-status'), columns, isEdit ? card.columnId : columnId);
-  setOptions($('card-priority'), Board.PRIORITIES, isEdit ? card.priority : '');
+  const status = source && Board.findColumn(board, source.columnId) ? source.columnId : columnId || columns[0]?.value;
+  setOptions($('card-status'), columns, status);
+  setOptions($('card-priority'), Board.PRIORITIES, source ? source.priority : '');
   $('project-list').replaceChildren(...Board.projectNames(board).map((name) => el('option', { value: name })));
 
   renderChecklist();
@@ -921,10 +933,18 @@ function saveCardDialog() {
     Board.updateCard(board, cardDraft.cardId, fields);
     const card = Board.findCard(board, cardDraft.cardId);
     if (card && card.columnId !== statusId) Board.moveCard(board, card.id, statusId, Infinity);
+    $('card-dialog').close();
   } else {
-    Board.addCard(board, statusId, fields);
+    const created = Board.addCard(board, statusId, fields);
+    // A duplicate goes right below its original when it stays in the same column.
+    const original = cardDraft.copyOfId && Board.findCard(board, cardDraft.copyOfId);
+    if (created && original && !original.archived && original.columnId === statusId) {
+      Board.moveCard(board, created.id, statusId, Board.cardIndex(board, original.id) + 1);
+    }
+    $('card-dialog').close();
+    // Duplicated from the card view: show the new copy there, so you can see it worked.
+    if (created && original && $('view-dialog').open) openCardView(created.id);
   }
-  $('card-dialog').close();
   commit();
 }
 

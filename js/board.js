@@ -336,6 +336,12 @@ export function addCard(board, columnId, fields) {
   return card;
 }
 
+// Name for a duplicated card: "Name (copy)", kept within the title length limit.
+export function copyTitle(title) {
+  const suffix = ' (copy)';
+  return `${String(title).slice(0, LIMITS.title - suffix.length)}${suffix}`;
+}
+
 export function updateCard(board, id, fields) {
   const card = findCard(board, id);
   if (!card) return;

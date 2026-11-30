@@ -131,6 +131,7 @@ CLAUDE.md           the full project brief and spec
 - **Tasks merge one by one.** Each task has its own "last updated" time, and ticking a task no longer counts as editing the whole card. Ticking tasks on the phone while editing the same card on the laptop now keeps both. Deleted tasks stay deleted.
 - **Change passphrase** in Settings. It re-encrypts the board on GitHub (with a new salt) and the token on this device, in an order that never locks you out if it fails halfway. Other devices notice on their next sync and ask for the new passphrase, keeping any unsynced changes. On those devices, unlock with the old passphrase one last time. Old backups still need the old passphrase.
 - **Comments no longer count as editing the card,** so a comment added on one device can't undo an edit made to the same card on another.
+- **Duplicate a card:** open a card → **Duplicate**. The Create form opens pre-filled (name gets "(copy)"; description, priority, project, dates and tasks copied, tasks unticked; comments not copied). Nothing is added until you press Create. The copy goes right below the original.
 - **Tests** live in `tests/` and run with `node --test`.
 
 ## Open items and notes
