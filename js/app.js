@@ -98,6 +98,17 @@ function startSession(s) {
   showScreen('board');
   showBoard(s.board);
   setStatus(s.dirty ? 'saving' : 'saved');
+  runAutoArchive();
+}
+
+// Archive done cards untouched for a week (see Board.autoArchive). Runs at unlock,
+// when the app becomes visible again, and hourly. It's an ordinary edit, so it syncs.
+function runAutoArchive() {
+  if (!session || session.rekeying) return;
+  if (Board.autoArchive(session.board) > 0) {
+    replaceBoard(session.board);
+    onBoardChange();
+  }
 }
 
 // ---- Sync status indicator ----
@@ -602,12 +613,14 @@ function wireAutoLock() {
   // Compare timestamps instead of relying on one long timer: phones pause timers
   // in the background, so we also check the moment the app becomes visible again.
   setInterval(checkIdle, Math.min(30_000, AUTO_LOCK_MS / 3));
+  setInterval(runAutoArchive, 60 * 60 * 1000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       writeCache(session);
       pushRemote();
     } else {
       checkIdle();
+      runAutoArchive();
       pullRemote(); // coming back to the app: pick up changes from other devices
     }
   });

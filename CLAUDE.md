@@ -89,6 +89,7 @@ icons/           # PWA icons
 - `normalizeBoard()` fills missing card fields, so older boards still load.
 - **Duplicate** (card view) opens the Create form pre-filled from the card: name + " (copy)", description, priority, project, dates, and tasks (new ids, unticked). Comments are not copied. The copy is placed right below the original if it stays in the same column.
 - Archived cards are hidden from the board, listed under "Archived", read-only until restored. Archive is not delete.
+- **Auto-archive:** a card in the rightmost (done) column is archived automatically once its `completedDate` is at least 7 days ago and nothing on it (card, tasks, comments) has changed for 7 days. A card with no `completedDate` is never auto-archived. Runs at unlock, when the app becomes visible, and hourly; it is an ordinary edit and syncs. There is no setting.
 - Clicking a card opens a read-only view (status, task ticks and comments can be changed there); "Edit" opens the form.
 - Search/filter/sort state is UI-only and never stored (search terms can contain card text).
 

@@ -475,6 +475,26 @@ export function archiveColumnCards(board, columnId) {
   visibleCards(board, columnId).forEach((card) => archiveCard(board, card.id));
 }
 
+export const AUTO_ARCHIVE_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Archive done cards nobody has touched for a week. A card qualifies when it's in the
+// done (rightmost) column, its completed date is at least 7 days ago, and nothing on it
+// (card, task, comment) changed in the last 7 days. The second rule means a card you
+// restore, edit or comment on stays for another week. Cards without a completed date
+// are left alone. Returns how many cards were archived.
+export function autoArchive(board, nowMs = Date.now()) {
+  const today = dayNumber(localDateString(new Date(nowMs)));
+  const due = board.cards.filter((card) => !card.deleted
+    && !card.archived
+    && isDoneColumn(board, card.columnId)
+    && isDateString(card.completedDate)
+    && today - dayNumber(card.completedDate) >= AUTO_ARCHIVE_DAYS
+    && nowMs - (Date.parse(lastChanged(card)) || nowMs) >= AUTO_ARCHIVE_DAYS * DAY_MS);
+  due.forEach((card) => archiveCard(board, card.id));
+  return due.length;
+}
+
 // Restored cards go to the bottom of their column (or the first column if theirs was deleted).
 export function restoreCard(board, id) {
   const card = findCard(board, id);

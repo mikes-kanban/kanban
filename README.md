@@ -133,6 +133,7 @@ CLAUDE.md           the full project brief and spec
 - **Comments no longer count as editing the card,** so a comment added on one device can't undo an edit made to the same card on another.
 - **Duplicate a card:** open a card → **Duplicate**. The Create form opens pre-filled (name gets "(copy)"; description, priority, project, dates and tasks copied, tasks unticked; comments not copied). Nothing is added until you press Create. The copy goes right below the original.
 - **Automatic dates:** the first time a card leaves the leftmost column (To Do), it gets today as its start date, unless it already has one or its due date has passed. Cards reaching the rightmost column get a **Completed** date (cleared if the card is moved back out, editable by hand), and the card view shows how long the card **took**. Dates the app fills in show the year and time, like Created and Updated; dates picked by hand show the year.
+- **Auto-archive:** cards in the rightmost column are archived once they've been completed for a week and nothing on them (edit, task tick, comment) has changed for a week. A restored card therefore stays for another week. Cards in that column without a Completed date are left alone. Archived cards can be restored from **Archived** as before.
 - **Tests** live in `tests/` and run with `node --test`.
 
 ## Open items and notes
